@@ -42,6 +42,9 @@ input,.btn{padding:7px 10px;border:1px solid var(--bd);border-radius:8px;backgro
 .btn{cursor:pointer}
 .app.min nav{display:none}
 #navT{font-size:1.2rem;line-height:1;padding:8px 12px}
+.mo{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:50;align-items:flex-start;justify-content:center;overflow:auto;padding:5vh 12px}.mo.on{display:flex}
+.md{background:var(--card);border-radius:14px;padding:20px;width:100%;max-width:780px}
+.sgi:hover{background:var(--ac-dim)}
 .badge{font-size:.75rem;padding:2px 8px;border-radius:99px;border:1px solid var(--bd)}
 .tools{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center}
 @media(max-width:820px){.app{flex-direction:column}nav{width:100%;display:flex;gap:6px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--bd)}nav h2{display:none}nav button{width:auto;white-space:nowrap;margin:0}.grid{grid-template-columns:1fr}}
@@ -99,7 +102,7 @@ function go(id){
   VW="#view";timers.forEach(clearInterval);timers=[];$(VW).onclick=null;
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.id===id));
   const m=MENU.find(x=>x.id===id);
-  ({dash:viewDash,jadwal:viewJadwal,matris:viewMatris,ana:viewAnalytics,dlog:viewDataLog,ops:viewOperator,hapus:viewHapus}[id]||viewDash)();
+  ({dash:viewDash,jadwal:viewJadwal,matris:viewMatris,ana:viewAnalytics,dlog:viewDataLog,ops:viewOperator}[id]||viewDash)();
 }
 $("#nav").innerHTML="<h2>🛠️ Menu Navigasi</h2>"+MENU.map(m=>`<button data-id="${m.id}" ${m.off?'disabled title="Belum dipindahkan"':""}>${m.l}</button>`).join("");
 $("#nav").onclick=e=>{const b=e.target.closest("button");if(b&&!b.disabled)go(b.dataset.id)};
@@ -284,24 +287,6 @@ async function hadirList(){
     act(()=>q(sb.from("attendance").update({CheckOut:toDb(b.previousElementSibling.value)}).eq("id",b.dataset.id)),hadirList)};
 }
 
-async function viewHapus(){
-  const js=await q(sb.from("jadwal_produksi").select("*").order("id_jadwal",{ascending:false}));
-  $(VW).innerHTML=`<div class="card"><h3>⚠️ Hapus Jadwal (Paksa)</h3>
-  <p style="color:var(--er)">Menghapus jadwal akan melenyapkan semua log produksi, penugasan shift, dan riwayat terkait, walaupun mesin sedang berjalan.</p>
-  <div class="tools"><select id="d_j">${js.map(j=>`<option value="${esc(j.id_jadwal)}">${esc(j.id_jadwal)} - Tgl: ${esc(j.tanggal_eksekusi||j.tanggal)} (${esc(j.schedule_time||"-")})</option>`).join("")}</select>
-  <button class="btn" id="d_btn">🗑️ Hapus Paksa</button><span id="msg"></span></div></div>`;
-  $("#d_btn").onclick=()=>{const id=$("#d_j").value;if(!id||!confirm("Hapus paksa jadwal "+id+" beserta semua data terkait?"))return;
-    act(async()=>{
-      await q(sb.from("log_every_15m").delete().eq("id_jadwal",id));
-      for(const m of await q(sb.from("matris_factor").select("id").eq("id_jadwal",id)))await q(sb.from("detail_matris_transactional").delete().eq("id_matris_factor",m.id));
-      await q(sb.from("matris_factor").delete().eq("id_jadwal",id));
-      const sh=await q(sb.from("detail_jadwal_produksi").select("id_shift").eq("id_jadwal",id));
-      await q(sb.from("detail_jadwal_produksi").delete().eq("id_jadwal",id));
-      for(const x of sh)if(x.id_shift)await q(sb.from("jadwal_shift").delete().eq("id_shift",x.id_shift));
-      await q(sb.from("jadwal_produksi").delete().eq("id_jadwal",id));
-    },viewHapus);
-  };
-}
 async function viewMatris(){
   const [ms,ds,sd,dt]=await Promise.all([q(sb.from("master_matris").select("*").order("id_matris")),q(sb.from("detail_matris").select("*")),q(sb.from("master_standard").select("id_standard")),q(sb.from("downtime_matris").select("*"))]);
   const dts=[...dt].sort((a,b)=>String(b.timestamp_OFF||"0000").localeCompare(String(a.timestamp_OFF||"0000")));
@@ -334,74 +319,108 @@ async function viewMatris(){
     if(items.length)await q(sb.from("detail_matris").insert(items));
   },viewMatris);
 }
+let CJ=null;
 async function viewJadwal(){
-  const [ms,ds,es]=await Promise.all([q(sb.from("master_matris").select("*")),q(sb.from("detail_matris").select("*")),q(sb.from("employee").select("EmployeeID,Nama,Departemen"))]);
-  const prods=[...new Set(ds.map(d=>d.nama_item))].sort();
-  const qpc=(m,i)=>+(ds.find(d=>d.id_matris===m&&d.nama_item===i)?.qty_per_cetakan)||1;
-  const jl=await q(sb.from("jadwal_produksi").select("*").order("id_jadwal",{ascending:false}));
-  let P=[{items:[],qty:1000,m:"",layer:2}],exists=false;
-  $(VW).innerHTML=`<div class="card"><h3>🏭 Buat Jadwal Produksi</h3>
-  <div class="tools"><select id="j_mode" class="btn"><option value="n">Jadwal baru</option><option value="p">Tambah Prioritas ke jadwal berjalan</option></select><select id="j_ex" class="btn" style="display:none">${jl.map(j=>`<option value="${esc(j.id_jadwal)}">${esc(j.id_jadwal)} | ${esc(j.tanggal_eksekusi)} | ${esc(j.schedule_time)}</option>`).join("")}</select></div>
-  <div class="tools" id="j_nw"><input type="date" id="j_t" value="${today()}"><select id="j_s" class="btn"><option>1</option><option>2</option><option>3</option></select><span id="j_st" class="mu"></span></div>
-  <div id="j_emp"><div class="mu">Karyawan shift (Ctrl/Shift untuk memilih banyak):</div><select id="j_e" multiple size="6" class="btn" style="width:100%"></select></div>
-  <div id="j_p"></div><div class="tools"><button class="btn" id="j_add">➕ Rencana</button><button class="btn" id="j_save">💾 Simpan Jadwal</button><span id="msg"></span></div></div>
-  <div class="card" style="margin-top:16px"><h3>Daftar Jadwal</h3><div id="j_l"></div></div>`;
-  const st=()=>{const sat=new Date($("#j_t").value+"T00:00").getDay()===6;return(sat?["07:30-13:30","13:30-19:00","19:00-00:30"]:["07:30-15:30","15:30-23:30","23:30-07:30"])[+$("#j_s").value-1]};
-  const refE=async()=>{
-    const t=$("#j_t").value,w=st();if(!t)return;
-    const [sh,jp]=await Promise.all([q(sb.from("jadwal_shift").select("EmployeeID").eq("WorkDate",t).eq("Jam",w)),q(sb.from("jadwal_produksi").select("id_jadwal").eq("tanggal_eksekusi",t).eq("schedule_time",w))]);
-    const used=new Set(sh.map(x=>String(x.EmployeeID)));exists=jp.length>0;
-    $("#j_st").innerHTML=exists?'<span style="color:var(--er)">🚫 Shift ini sudah punya jadwal</span>':"Jam kerja "+esc(w);
-    $("#j_e").innerHTML=es.filter(e=>["Produksi","Fabrikasi"].includes(e.Departemen)&&!used.has(String(e.EmployeeID))).map(e=>`<option value="${esc(e.EmployeeID)}">${esc(e.Nama)} (${esc(e.EmployeeID)})</option>`).join("");
+  $(VW).innerHTML='<div class="card"><div class="tools"><h3 style="margin:0;flex:1;min-width:200px">🏭 Log Jadwal Produksi</h3><label class="mu">Dari <input type="date" id="jf"></label><label class="mu">s/d <input type="date" id="jt"></label><button class="btn on" id="jadd">➕ Tambah Jadwal</button></div><div id="jl" class="mu">Memuat…</div></div><div id="jm" class="mo"></div>';
+  let JP=[],MF=[],TR=[];
+  const loadJ=async()=>{
+    try{[JP,MF,TR]=await Promise.all([fetchAll("jadwal_produksi"),fetchAll("matris_factor","id,id_jadwal,id_matris,jumlah_layer,target_punch,start_time,actual_punch"),fetchAll("detail_matris_transactional","id_matris_factor,nama_item,Qty")]);drawJ()}
+    catch(e){$("#jl").innerHTML=`<span style="color:var(--er)">${esc(e.message||e)}</span>`}
   };
-  const cand=p=>p.items.length?ms.filter(m=>String(m.status||"ON").toUpperCase()!=="OFF"&&p.items.every(i=>ds.some(d=>d.id_matris===m.id_matris&&d.nama_item===i))).map(m=>m.id_matris):[];
-  const defLayer=m=>{const r=ms.find(x=>x.id_matris===m);return[1,2].includes(+r?.max_layer)?+r.max_layer:2};
-  const agg=()=>{const R={};for(const p of P){if(!p.m)continue;const lub=p.items.reduce((a,i)=>a+qpc(p.m,i),0),req=Math.ceil(p.qty/(lub*p.layer));const r=R[p.m]??={layer:p.layer,plong:0,on:{}};r.layer=p.layer;r.plong+=req;p.items.forEach(i=>r.on[i]=(r.on[i]||0)+Math.floor(req*qpc(p.m,i)*p.layer))}return R};
-  const rp=()=>{
-    P.forEach(p=>{const c=cand(p);if(!c.includes(p.m)){p.m=c[0]||"";p.layer=defLayer(p.m)}});
-    $("#j_p").innerHTML=P.map((p,i)=>{const c=cand(p);return`<div class="card" style="margin:10px 0"><b>Rencana ${i+1}</b> ${P.length>1?`<button class="btn" data-x="${i}">➖</button>`:""}
-    <select multiple size="5" class="btn" style="width:100%" data-i="${i}" data-f="items">${prods.map(x=>`<option ${p.items.includes(x)?"selected":""}>${esc(x)}</option>`).join("")}</select>
-    <div class="tools"><input type="number" min="1" value="${p.qty}" data-i="${i}" data-f="qty"> pcs
-    <select class="btn" data-i="${i}" data-f="m">${c.map(m=>`<option ${m===p.m?"selected":""}>${esc(m)}</option>`).join("")}</select>
-    <select class="btn" data-i="${i}" data-f="layer">${[1,2].map(l=>`<option ${l===p.layer?"selected":""}>${l}</option>`).join("")}</select> layer</div>
-    ${p.items.length&&!c.length?'<span style="color:var(--er)">Tidak ada matris aktif yang cocok</span>':""}</div>`}).join("")+
-    Object.entries(agg()).map(([m,r])=>`<div class="mu">⚙️ <b>${esc(m)}</b> · layer ${r.layer} · ${r.plong} plong → ${Object.entries(r.on).map(([k,v])=>"🟢 "+esc(k)+" "+v+" pcs").join(", ")}</div>`).join("");
+  const drawJ=()=>{
+    const f=$("#jf").value,t=$("#jt").value,trBy={};TR.forEach(x=>(trBy[x.id_matris_factor]??=[]).push(x));
+    const js=JP.filter(j=>{const d=String(j.tanggal_eksekusi||"").slice(0,10);return(!f||d>=f)&&(!t||d<=t)}).sort((a,b)=>String(b.tanggal_eksekusi).localeCompare(String(a.tanggal_eksekusi)));
+    if(!js.length){$("#jl").innerHTML='<div class="mu">Belum ada jadwal.</div>';return}
+    $("#jl").innerHTML=`<div class="tw"><table><thead><tr><th>Tanggal</th><th>Matris</th><th>Produk (target pcs)</th><th>Layer</th><th>Target Plong</th><th>Aksi</th></tr></thead><tbody>${js.map(j=>{
+      const ms=MF.filter(m=>m.id_jadwal===j.id_jadwal),n=Math.max(1,ms.length),bt='style="border-top:2px solid var(--ac)"';
+      const act=`<td rowspan="${n}" ${bt}><button class="btn" data-e="${esc(j.id_jadwal)}">✏️</button> <button class="btn" data-d="${esc(j.id_jadwal)}">🗑️</button></td>`;
+      const dt=`<td rowspan="${n}" ${bt}><b>${esc(String(j.tanggal_eksekusi||"").slice(0,10))}</b><div class="mu" style="font-size:.75rem">${esc(j.id_jadwal)}</div></td>`;
+      if(!ms.length)return`<tr>${dt}<td colspan="4" class="mu" ${bt}>Belum ada matris</td>${act}</tr>`;
+      return ms.map((m,i)=>`<tr>${i?"":dt}<td ${i?"":bt}><b>${esc(m.id_matris)}</b></td><td ${i?"":bt}>${(trBy[m.id]||[]).map(x=>esc(x.nama_item)+" ("+esc(x.Qty)+")").join(", ")||"-"}</td><td ${i?"":bt}>${esc(m.jumlah_layer)}</td><td ${i?"":bt}>${esc(m.target_punch)}</td>${i?"":act}</tr>`).join("");
+    }).join("")}</tbody></table></div>`;
   };
-  $("#j_p").onchange=e=>{const t=e.target,f=t.dataset.f;if(!f)return;const p=P[+t.dataset.i];
-    if(f==="items")p.items=[...t.selectedOptions].map(o=>o.value);else if(f==="qty")p.qty=Math.max(1,+t.value||1);
-    else if(f==="layer")p.layer=+t.value;else{p.m=t.value;p.layer=defLayer(p.m)}rp()};
-  $("#j_p").onclick=e=>{const b=e.target.closest("[data-x]");if(b){P.splice(+b.dataset.x,1);rp()}};
-  $("#j_add").onclick=()=>{P.push({items:[],qty:1000,m:"",layer:2});rp()};
-  $("#j_t").onchange=$("#j_s").onchange=refE;
-  $("#j_mode").onchange=()=>{const p=$("#j_mode").value==="p";$("#j_ex").style.display=p?"":"none";$("#j_nw").style.display=$("#j_emp").style.display=p?"none":""};
-  $("#j_save").onclick=()=>act(async()=>{
-    const t=$("#j_t").value,w=st(),emps=[...$("#j_e").selectedOptions].map(o=>o.value),R=agg();
-    if($("#j_mode").value==="p"){
-      const jid=$("#j_ex").value;if(!jid)throw Error("Belum ada jadwal berjalan");if(!Object.keys(R).length)throw Error("Lengkapi rencana prioritas");
-      for(const[m,r]of Object.entries(R)){
-        const mf=await q(sb.from("matris_factor").insert({id_jadwal:jid,id_matris:m,jumlah_layer:r.layer,target_punch:r.plong,operator_1:null,operator_2:null}).select("id"));
-        await q(sb.from("detail_matris_transactional").insert(Object.entries(r.on).map(([k,v])=>({id_matris_factor:mf[0].id,nama_item:k,Qty:v,status:"Prioritas"}))));
+  $("#jf").onchange=$("#jt").onchange=drawJ;
+  $("#jadd").onclick=()=>openJ(null);
+  $("#jl").onclick=e=>{const b=e.target.closest("button");if(!b)return;
+    if(b.dataset.e)openJ(b.dataset.e);
+    else if(b.dataset.d&&confirm("Hapus jadwal "+b.dataset.d+" beserta semua data produksinya?"))act(()=>delJ(b.dataset.d),loadJ)};
+  const delJ=async id=>{
+    await q(sb.from("log_every_15m").delete().eq("id_jadwal",id));
+    for(const m of await q(sb.from("matris_factor").select("id").eq("id_jadwal",id)))await q(sb.from("detail_matris_transactional").delete().eq("id_matris_factor",m.id));
+    await q(sb.from("matris_factor").delete().eq("id_jadwal",id));
+    await q(sb.from("jadwal_produksi").delete().eq("id_jadwal",id));
+  };
+
+  async function openJ(jid){
+    const box=$("#jm");box.className="mo on";box.innerHTML='<div class="md">Memuat data matris dan produk…</div>';
+    try{if(!CJ){const[mm,dm,pr]=await Promise.all([fetchAll("master_matris"),fetchAll("detail_matris"),fetchAll("produk")]);CJ={mm,dm,pr}}}
+    catch(e){box.innerHTML=`<div class="md" style="color:var(--er)">${esc(e.message||e)}<br><button class="btn" id="jx">Tutup</button></div>`;$("#jx").onclick=()=>box.className="mo";return}
+    const byName={};CJ.pr.forEach(p=>{if(!byName[p.nama_produk])byName[p.nama_produk]=p.id_produk});
+    const itemsOf=id=>CJ.dm.filter(d=>d.id_matris===id).map(d=>({n:d.nama_item,p:d.id_produk||byName[d.nama_item]||"-",q:+d.qty_per_cetakan||1}));
+    const defLayer=id=>{const r=CJ.mm.find(x=>x.id_matris===id);return[1,2].includes(+r?.max_layer)?+r.max_layer:2};
+    let M=[],sq=null,dateV=today();
+    if(jid){
+      const j=JP.find(x=>x.id_jadwal===jid);dateV=String(j.tanggal_eksekusi||"").slice(0,10);
+      MF.filter(m=>m.id_jadwal===jid).forEach(m=>{const tr=TR.filter(x=>x.id_matris_factor===m.id),on=tr.map(x=>x.nama_item);
+        M.push({id:m.id_matris,layer:+m.jumlah_layer||2,qty:tr.reduce((a,x)=>a+(+x.Qty||0),0)||1000,off:itemsOf(m.id_matris).map(x=>x.n).filter(n=>!on.includes(n))})});
+    }
+    box.innerHTML=`<div class="md"><div class="tools"><h3 style="margin:0;flex:1">${jid?"✏️ Edit Jadwal":"➕ Tambah Jadwal"}</h3><button class="btn" id="jx">✕</button></div>
+      <div class="tools">Tanggal: <input type="date" id="jdt" value="${dateV}" ${jid?"disabled":""}><span class="mu">Satu jadwal per hari. Operator tercatat dari tap kartu di mesin.</span></div>
+      <input id="jq" placeholder="🔍 Ketik nama atau ID produk untuk mencari matris (PC)…" style="width:100%" autocomplete="off">
+      <div id="jsg"></div><div id="jc"></div><div id="js"></div>
+      <div class="tools" style="margin-top:10px"><button class="btn on" id="jsv">💾 Simpan</button><button class="btn" id="jcl">Batal</button><span id="msg"></span></div></div>`;
+    const close=()=>box.className="mo";$("#jx").onclick=$("#jcl").onclick=close;
+    const allItems=(()=>{const m={};CJ.dm.forEach(d=>{if(d.nama_item&&!m[d.nama_item])m[d.nama_item]=d.id_produk||byName[d.nama_item]||"-"});return Object.entries(m).map(([n,p])=>({n,p}))})();
+    const rSg=()=>{const v=$("#jq").value.trim().toLowerCase();
+      if(v.length<2){$("#jsg").innerHTML="";return}
+      const r=allItems.filter(x=>x.n.toLowerCase().includes(v)||String(x.p).toLowerCase().includes(v)).slice(0,12);
+      $("#jsg").innerHTML=r.length?`<div class="tw" style="max-height:220px;margin-top:6px">${r.map(x=>`<div class="sgi" data-n="${esc(x.n)}" data-p="${esc(x.p)}" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--bd)"><b class="mu" style="font-family:monospace">${esc(x.p)}</b> &nbsp; ${esc(x.n)}</div>`).join("")}</div>`:'<div class="mu" style="padding:6px">Produk tidak ditemukan di matris mana pun.</div>';
+    };
+    const rCand=()=>{
+      if(!sq){$("#jc").innerHTML="";return}
+      const c=CJ.mm.filter(m=>String(m.status||"ON").toUpperCase()!=="OFF"&&CJ.dm.some(d=>d.id_matris===m.id_matris&&d.nama_item===sq.n));
+      $("#jc").innerHTML=`<div style="margin:8px 0"><span class="mu">Matris yang memuat <b style="font-family:monospace">${esc(sq.p)}</b> ${esc(sq.n)}:</span><div class="row" style="gap:6px;margin-top:6px">${c.map(m=>`<button class="btn" data-pick="${esc(m.id_matris)}">${esc(m.id_matris)} (${itemsOf(m.id_matris).length} produk)</button>`).join("")||'<span class="mu">Tidak ada matris aktif.</span>'}</div></div>`;
+    };
+    const rSel=()=>{
+      $("#js").innerHTML=M.map((m,i)=>{const its=itemsOf(m.id),a=its.filter(x=>!m.off.includes(x.n)),lub=a.reduce((s,x)=>s+x.q,0),req=lub?Math.ceil(m.qty/(lub*m.layer)):0;
+        return`<div class="card" style="margin:8px 0"><div class="tools"><b style="flex:1">⚙️ ${esc(m.id)}</b><button class="btn" data-x="${i}">🗑️</button></div>
+        <div class="mu" style="margin-bottom:4px">Klik produk untuk ON/OFF dalam jadwal ini:</div>
+        <div class="row" style="gap:6px;margin-bottom:8px">${its.map(x=>`<button class="btn ${m.off.includes(x.n)?"":"on"}" data-t="${i}" data-n="${esc(x.n)}"><span style="font-family:monospace">${esc(x.p)}</span> · ${esc(x.n)} (${x.q})</button>`).join("")}</div>
+        <div class="tools" style="margin:0">Target <input type="number" min="1" value="${m.qty}" data-q="${i}" style="width:110px"> pcs · Layer <select class="btn" data-l="${i}">${[1,2].map(l=>`<option ${l===m.layer?"selected":""}>${l}</option>`).join("")}</select><span class="mu">= ${req} plong</span></div></div>`}).join("")||'<div class="mu" style="margin-top:8px">Belum ada matris dipilih.</div>';
+    };
+    $("#jq").oninput=rSg;
+    box.onclick=e=>{
+      const s=e.target.closest(".sgi");if(s){sq={n:s.dataset.n,p:s.dataset.p};$("#jsg").innerHTML="";$("#jq").value="";rCand();return}
+      const b=e.target.closest("button");if(!b)return;
+      if(b.dataset.pick){if(!M.some(m=>m.id===b.dataset.pick))M.push({id:b.dataset.pick,layer:defLayer(b.dataset.pick),qty:1000,off:[]});rSel()}
+      else if(b.dataset.x!=null){M.splice(+b.dataset.x,1);rSel()}
+      else if(b.dataset.t!=null){const m=M[+b.dataset.t],n=b.dataset.n;m.off=m.off.includes(n)?m.off.filter(x=>x!==n):[...m.off,n];rSel()}
+    };
+    box.onchange=e=>{const t=e.target;if(t.dataset.q!=null){M[+t.dataset.q].qty=Math.max(1,+t.value||1);rSel()}else if(t.dataset.l!=null){M[+t.dataset.l].layer=+t.value;rSel()}};
+    $("#jsv").onclick=()=>act(async()=>{
+      const d=$("#jdt").value;if(!d)throw Error("Tanggal wajib diisi");if(!M.length)throw Error("Pilih minimal satu matris");
+      const R=M.map(m=>{const a=itemsOf(m.id).filter(x=>!m.off.includes(x.n));if(!a.length)throw Error("Matris "+m.id+" tidak punya produk aktif");
+        const lub=a.reduce((s,x)=>s+x.q,0),req=Math.ceil(m.qty/(lub*m.layer));return{id:m.id,layer:m.layer,req,items:a.map(x=>({n:x.n,v:Math.floor(req*x.q*m.layer)}))}});
+      let id=jid;
+      if(!jid){
+        if((await q(sb.from("jadwal_produksi").select("id_jadwal").eq("tanggal_eksekusi",d))).length)throw Error("Tanggal "+d+" sudah punya jadwal. Edit jadwal yang ada.");
+      }else{
+        const old=MF.filter(m=>m.id_jadwal===jid);
+        if(old.some(m=>(m.start_time&&!["","None","NULL"].includes(String(m.start_time).trim()))||(+m.actual_punch||0)>0))throw Error("Jadwal sudah berjalan (ada data aktual), tidak bisa diedit.");
+        for(const m of old)await q(sb.from("detail_matris_transactional").delete().eq("id_matris_factor",m.id));
+        await q(sb.from("matris_factor").delete().eq("id_jadwal",jid));
       }
-      return;
-    }
-    if(exists)throw Error("Shift ini sudah punya jadwal");
-    if(!emps.length)throw Error("Pilih minimal satu karyawan");
-    if(!Object.keys(R).length)throw Error("Lengkapi rencana produksi");
-    const ids=[];
-    for(const e of emps){
-      const c=await q(sb.from("jadwal_shift").select("id_shift").eq("EmployeeID",e).eq("WorkDate",t).eq("Jam",w));
-      if(c[0])ids.push(c[0].id_shift);else{const n=await q(sb.from("jadwal_shift").insert({EmployeeID:e,WorkDate:t,Jam:w}).select("id_shift"));ids.push(n[0].id_shift)}
-    }
-    const jp=await q(sb.from("jadwal_produksi").insert({tanggal_eksekusi:t,schedule_time:w}).select("id_jadwal"));
-    const id=jp[0]?.id_jadwal;if(!id)throw Error("Gagal mendapatkan ID jadwal baru");
-    for(const s of ids)await q(sb.from("detail_jadwal_produksi").insert({id_jadwal:id,id_shift:s}));
-    for(const[m,r]of Object.entries(R)){
-      const mf=await q(sb.from("matris_factor").insert({id_jadwal:id,id_matris:m,jumlah_layer:r.layer,target_punch:r.plong,operator_1:null,operator_2:null}).select("id"));
-      await q(sb.from("detail_matris_transactional").insert(Object.entries(r.on).map(([k,v])=>({id_matris_factor:mf[0].id,nama_item:k,Qty:v,status:"Plan"}))));
-    }
-  },viewJadwal);
-  refE();rp();tbl($("#j_l"),"jadwal_produksi","id_jadwal",50);
+      if(!id){const jp=await q(sb.from("jadwal_produksi").insert({tanggal_eksekusi:d}).select("id_jadwal"));id=jp[0]?.id_jadwal;if(!id)throw Error("Gagal mendapatkan ID jadwal baru")}
+      for(const r of R){
+        const mf=await q(sb.from("matris_factor").insert({id_jadwal:id,id_matris:r.id,jumlah_layer:r.layer,target_punch:r.req,operator_1:null,operator_2:null}).select("id"));
+        await q(sb.from("detail_matris_transactional").insert(r.items.map(x=>({id_matris_factor:mf[0].id,nama_item:x.n,Qty:x.v,status:"Plan"}))));
+      }
+    },()=>{close();loadJ()});
+    rSel();
+  }
+  loadJ();
 }
+
 // ===== TARGET & MAN POWER =====
 const T={};
 const cln=x=>String(x).replace(/["\[\]]/g,"").trim();
@@ -419,7 +438,7 @@ async function pollTarget(){
       if(mat)act=mfs.find(m=>String(m.id_matris).trim()===mat)||null;else if(mfs[0]){act=mfs[0];mat=String(act.id_matris).trim()}}
     const wt=tparse(act?.start_time)||tparse(sa.updated_at)||(S.loginAt?new Date(S.loginAt.replace(" ","T")):null);
     const el=wt?Math.max(0,(Date.now()-wt)/6e4):0;
-    const sc=String(j.schedule_time||""),sh=sc.includes("15:30")&&sc.includes("23:30")?2:sc.includes("23:30")&&sc.includes("07:30")?3:1;
+    const sc=String(j.schedule_time||""),sh=1;
     const di=(new Date((j.tanggal_eksekusi||today())+"T00:00").getDay()+6)%7;
     let maxM=420,km="standard/7jam"+sfx,std=0,label="Standard/30min";
     if(di===4&&sh===1){maxM=390;km="standard/6.5jam"+sfx}else if(di===5){if(sh===1){maxM=330;km="standard/5.5jam"+sfx}else{maxM=300;km="C5"}}
