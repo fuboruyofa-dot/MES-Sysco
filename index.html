@@ -5,27 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Dashboard SYSCO Fuboru Indonesia</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏭%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
-:root{--bg:#f4f5f7;--card:#fff;--tx:#1b1f24;--mu:#5c6670;--bd:#d9dde2;--ac:#e8472b;--ok:#28a745;--wa:#fd7e14;--er:#dc3545;--ye:#d9a400}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1117;--card:#1a1d24;--tx:#fff;--mu:#adb5bd;--bd:#2c313a;--ye:#f1c40f}}
-:root[data-theme="dark"]{--bg:#0e1117;--card:#1a1d24;--tx:#fff;--mu:#adb5bd;--bd:#2c313a;--ye:#f1c40f}
+:root{--bg:#F4F4F5;--card:#fff;--tx:#111827;--mu:#6B7280;--bd:rgba(0,0,0,.09);--ac:#F97316;--ac-d:#EA580C;--ac-dim:rgba(249,115,22,.10);--ok:#22C55E;--wa:#F97316;--er:#EF4444;--ye:#EAB308}
 *{box-sizing:border-box}
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
-body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 .app{display:flex;min-height:100vh}
 nav{width:240px;background:var(--card);border-right:1px solid var(--bd);padding:16px 12px;flex-shrink:0}
 nav h2{font-size:1rem;margin:0 0 12px}
-nav button{display:block;width:100%;text-align:left;margin-bottom:6px;padding:9px 12px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:var(--tx);cursor:pointer;font:inherit}
-nav button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+nav button{display:block;width:100%;text-align:left;margin-bottom:4px;padding:10px 12px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--tx);cursor:pointer;font:inherit}
+nav button.on{background:var(--ac-dim);border-color:transparent;color:var(--ac);font-weight:600;box-shadow:inset 3px 0 0 var(--ac)}
+nav button:hover:not(.on){background:var(--bg)}
+.btn.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.btn:hover{border-color:var(--ac)}
 nav button:disabled{opacity:.4;cursor:not-allowed}
 main{flex:1;min-width:0;padding:18px}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid var(--bd);padding-bottom:14px;margin-bottom:18px}
 header h1{font-size:clamp(1.2rem,3vw,2.2rem);letter-spacing:2px;margin:0;text-align:center;flex:1}
 header img{max-height:48px;max-width:110px;object-fit:contain}
 .grid{display:grid;grid-template-columns:minmax(280px,1.15fr) 2.85fr;gap:16px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px;min-width:0}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px;min-width:0}
 .card h3{margin:0 0 10px;font-size:1rem}
 .big{font-weight:900;line-height:.95}
 .mu{color:var(--mu)}
@@ -76,7 +78,7 @@ const f1=n=>(+n||0).toFixed(1);
 // ===== STATE LIVE =====
 const S={cycle:0,dbCycle:0,mqtt:false,status:"OFF",uid:"KOSONG",paused:false,li:false,matris:null,
   loginAt:null,logoutAt:null,trs:[],map:{},layer:1,rt:0,it:0,std:0,err:""};
-let timers=[];
+let timers=[],VW="#view";
 
 // ===== MQTT (menggantikan bridge_mqtt.py + mqtt_cache.txt) =====
 const mc=mqtt.connect(MQTT_URL,{clientId:"web-"+Math.random().toString(16).slice(2,10),reconnectPeriod:3000});
@@ -89,29 +91,22 @@ const MENU=[
  {id:"dash",l:"🖥️ Dashboard"},
  {id:"jadwal",l:"🏭 Penjadwalan"},
  {id:"matris",l:"📦 Kelola Matris"},
- {id:"kartu",l:"🔑 Kartu Backup"},
- {id:"log",l:"⏱️ Log Progress",t:"log_every_15m",o:"id"},
- {id:"hadir",l:"📝 Input Kehadiran"},
- {id:"pun",l:"📉 Grafik Total Punch"},
- {id:"mp",l:"👷 Grafik Man Power"},
- {id:"pz",l:"🚧 Grafik Analisa Pause"},
- {id:"prod",l:"📈 Grafik Produksi"},
- {id:"rt",l:"⏱️ Grafik Runtime"},
- {id:"lap",l:"📁 Laporan"},
- {id:"hapus",l:"⚠️ Hapus Jadwal (Paksa)"}
+ {id:"ana",l:"📊 Analytics"},
+ {id:"dlog",l:"🗂️ Data Log"},
+ {id:"ops",l:"👷 Kelola Operator"}
 ];
 function go(id){
-  timers.forEach(clearInterval);timers=[];$("#view").onclick=null;
+  VW="#view";timers.forEach(clearInterval);timers=[];$(VW).onclick=null;
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.id===id));
   const m=MENU.find(x=>x.id===id);
-  ({dash:viewDash,kartu:viewKartu,hadir:viewHadir,hapus:viewHapus,matris:viewMatris,jadwal:viewJadwal,lap:viewLaporan,pun:viewPunch,mp:viewMP,pz:viewPause,prod:viewProduksi,rt:viewRuntime}[id]||(()=>viewTable(m)))();
+  ({dash:viewDash,jadwal:viewJadwal,matris:viewMatris,ana:viewAnalytics,dlog:viewDataLog,ops:viewOperator,hapus:viewHapus}[id]||viewDash)();
 }
 $("#nav").innerHTML="<h2>🛠️ Menu Navigasi</h2>"+MENU.map(m=>`<button data-id="${m.id}" ${m.off?'disabled title="Belum dipindahkan"':""}>${m.l}</button>`).join("");
 $("#nav").onclick=e=>{const b=e.target.closest("button");if(b&&!b.disabled)go(b.dataset.id)};
 
 // ===== DASHBOARD =====
 function viewDash(){
-  $("#view").innerHTML=`<div class="grid">
+  $(VW).innerHTML=`<div class="grid">
     <div class="card"><h3>⚙️ Status Mesin <span id="mq" class="badge"></span></h3><div id="live"></div></div>
     <div class="card"><h3>⏱️ Runtime Harian (akumulasi hari ini)</h3><div id="rt" class="mu">Memuat…</div></div>
   </div>
@@ -237,7 +232,7 @@ async function tbl(el,table,order,limit=200){
   el.querySelector("button").onclick=load;$("#s_"+table).oninput=draw;load();
 }
 function viewTable(m){
-  $("#view").innerHTML=`<div class="card"><h3>${m.l}</h3><div id="tb"></div></div>`;
+  $(VW).innerHTML=`<div class="card"><h3>${m.l}</h3><div id="tb"></div></div>`;
   tbl($("#tb"),m.t,m.o);
 }
 // ===== FITUR TULIS =====
@@ -248,7 +243,7 @@ const nowLocal=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISO
 const toDb=v=>v.replace("T"," ");
 
 function viewKartu(){
-  $("#view").innerHTML=`<div class="card"><h3>🔑 Registrasi &amp; Otorisasi Kartu Backup</h3>
+  $(VW).innerHTML=`<div class="card"><h3>🔑 Registrasi &amp; Otorisasi Kartu Backup</h3>
   <div class="row"><div style="flex:1;min-width:220px">${fld("k_id","ID Master Key (contoh BCK-01)")}</div><div style="flex:1;min-width:220px">${fld("k_uid","UID Kartu RFID")}</div></div>
   <div class="tools" style="margin-top:10px"><button class="btn" id="k_add">💾 Daftarkan</button><span id="msg"></span></div><div id="kt"></div></div>`;
   $("#k_add").onclick=()=>act(async()=>{
@@ -274,9 +269,9 @@ async function kartuList(){
 }
 
 async function viewHadir(){
-  $("#view").innerHTML=`<div class="card"><h3>📝 Input Kehadiran (Temp)</h3><div class="mu">Memuat…</div></div>`;
+  $(VW).innerHTML=`<div class="card"><h3>📝 Input Kehadiran (Temp)</h3><div class="mu">Memuat…</div></div>`;
   const es=await q(sb.from("employee").select("EmployeeID,Nama"));
-  $("#view").innerHTML=`<div class="card"><h3>📝 Input Kehadiran (Temp)</h3>
+  $(VW).innerHTML=`<div class="card"><h3>📝 Input Kehadiran (Temp)</h3>
   <div class="tools"><select id="h_emp">${es.map(e=>`<option value="${esc(e.EmployeeID)}">${esc(e.Nama)} - ${esc(e.EmployeeID)}</option>`).join("")}</select>
   <input id="h_in" type="datetime-local" value="${nowLocal()}"><button class="btn" id="h_btn">🟢 Simpan Check-In</button><span id="msg"></span></div><div id="ht"></div></div>`;
   $("#h_btn").onclick=()=>act(()=>q(sb.from("attendance").insert({id:"TEMP",EmployeeID:$("#h_emp").value,CheckIn:toDb($("#h_in").value)})),hadirList);
@@ -291,7 +286,7 @@ async function hadirList(){
 
 async function viewHapus(){
   const js=await q(sb.from("jadwal_produksi").select("*").order("id_jadwal",{ascending:false}));
-  $("#view").innerHTML=`<div class="card"><h3>⚠️ Hapus Jadwal (Paksa)</h3>
+  $(VW).innerHTML=`<div class="card"><h3>⚠️ Hapus Jadwal (Paksa)</h3>
   <p style="color:var(--er)">Menghapus jadwal akan melenyapkan semua log produksi, penugasan shift, dan riwayat terkait, walaupun mesin sedang berjalan.</p>
   <div class="tools"><select id="d_j">${js.map(j=>`<option value="${esc(j.id_jadwal)}">${esc(j.id_jadwal)} - Tgl: ${esc(j.tanggal_eksekusi||j.tanggal)} (${esc(j.schedule_time||"-")})</option>`).join("")}</select>
   <button class="btn" id="d_btn">🗑️ Hapus Paksa</button><span id="msg"></span></div></div>`;
@@ -311,7 +306,7 @@ async function viewMatris(){
   const [ms,ds,sd,dt]=await Promise.all([q(sb.from("master_matris").select("*").order("id_matris")),q(sb.from("detail_matris").select("*")),q(sb.from("master_standard").select("id_standard")),q(sb.from("downtime_matris").select("*"))]);
   const dts=[...dt].sort((a,b)=>String(b.timestamp_OFF||"0000").localeCompare(String(a.timestamp_OFF||"0000")));
   const by={};ds.forEach(d=>(by[d.id_matris]??=[]).push(d));
-  $("#view").innerHTML=`<div class="card"><h3>📦 Tambah / Edit Matris</h3>
+  $(VW).innerHTML=`<div class="card"><h3>📦 Tambah / Edit Matris</h3>
   <div class="tools"><input id="m_id" placeholder="Kode Matris (PC102)"><select id="m_std">${sd.map(x=>`<option>${esc(x.id_standard)}</option>`).join("")}</select></div>
   <textarea id="m_p" rows="4" style="width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)" placeholder="Satu produk per baris: Nama Produk, Qty per plong&#10;Contoh: Bracket A, 2"></textarea>
   <div class="tools" style="margin-top:8px"><button class="btn" id="m_save">💾 Simpan Matris</button><span id="msg"></span></div></div>
@@ -324,7 +319,7 @@ async function viewMatris(){
       else{await q(sb.from("master_matris").update({status:"OFF"}).eq("id_matris",k));
         await q(sb.from("downtime_matris").insert({id:"DT-"+crypto.randomUUID().slice(0,8),id_matris:k,timestamp_OFF:w,punch_when_break:Math.trunc(+m.matris_age||0)}))}
     },viewMatris)};
-  $("#view").onclick=e=>{
+  $(VW).onclick=e=>{
     const b=e.target.closest("button[data-a]");if(!b)return;const k=b.dataset.k;
     if(b.dataset.a==="e"){const m=ms.find(x=>x.id_matris===k);$("#m_id").value=k;$("#m_id").readOnly=true;$("#m_std").value=m.id_standard;
       $("#m_p").value=(by[k]||[]).map(d=>d.nama_item+", "+d.qty_per_cetakan).join("\n");window.scrollTo(0,0)}
@@ -345,7 +340,7 @@ async function viewJadwal(){
   const qpc=(m,i)=>+(ds.find(d=>d.id_matris===m&&d.nama_item===i)?.qty_per_cetakan)||1;
   const jl=await q(sb.from("jadwal_produksi").select("*").order("id_jadwal",{ascending:false}));
   let P=[{items:[],qty:1000,m:"",layer:2}],exists=false;
-  $("#view").innerHTML=`<div class="card"><h3>🏭 Buat Jadwal Produksi</h3>
+  $(VW).innerHTML=`<div class="card"><h3>🏭 Buat Jadwal Produksi</h3>
   <div class="tools"><select id="j_mode" class="btn"><option value="n">Jadwal baru</option><option value="p">Tambah Prioritas ke jadwal berjalan</option></select><select id="j_ex" class="btn" style="display:none">${jl.map(j=>`<option value="${esc(j.id_jadwal)}">${esc(j.id_jadwal)} | ${esc(j.tanggal_eksekusi)} | ${esc(j.schedule_time)}</option>`).join("")}</select></div>
   <div class="tools" id="j_nw"><input type="date" id="j_t" value="${today()}"><select id="j_s" class="btn"><option>1</option><option>2</option><option>3</option></select><span id="j_st" class="mu"></span></div>
   <div id="j_emp"><div class="mu">Karyawan shift (Ctrl/Shift untuk memilih banyak):</div><select id="j_e" multiple size="6" class="btn" style="width:100%"></select></div>
@@ -470,10 +465,10 @@ function renderTarget(){
 async function fetchAll(t,c="*"){let o=[],i=0;for(;;){const r=await q(sb.from(t).select(c).range(i,i+999));o=o.concat(r);if(r.length<1000)return o;i+=1000}}
 const fmtW=d=>{d=Math.trunc(+d)||0;if(d<=0)return"0s";const h=Math.floor(d/3600),m=Math.floor(d%3600/60),x=d%60;return h?`${h}h ${m}m ${x}s`:m?`${m}m ${x}s`:`${x}s`};
 async function viewLaporan(){
-  $("#view").innerHTML='<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu">Memuat…</div></div>';
+  $(VW).innerHTML='<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu">Memuat…</div></div>';
   let jp,mf,tr;
   try{[jp,mf,tr]=await Promise.all([fetchAll("jadwal_produksi"),fetchAll("matris_factor"),fetchAll("detail_matris_transactional")])}
-  catch(e){$("#view").innerHTML=`<div class="card" style="color:var(--er)">${esc(e.message||e)}</div>`;return}
+  catch(e){$(VW).innerHTML=`<div class="card" style="color:var(--er)">${esc(e.message||e)}</div>`;return}
   const bad=["","None","NULL"],fin=new Set(jp.filter(j=>j.finish_time&&!bad.includes(String(j.finish_time).trim())).map(j=>String(j.id_jadwal)));
   const trBy={};tr.forEach(t=>(trBy[t.id_matris_factor]??=[]).push(t));
   let raw=[],n=1;
@@ -491,8 +486,8 @@ async function viewLaporan(){
   }
   raw.sort((a,b)=>String(b.timestamp==="-"?"0000":b.timestamp).localeCompare(String(a.timestamp==="-"?"0000":a.timestamp)));
   const hidden=new Set(),COLS=[["no","No"],["id_jadwal","ID Jadwal"],["timestamp","Timestamp"],["operator","Operator"],["kode_matris","Matris"],["produk","Produk"],["target_pcs","Target (Pcs)"],["hasil_pcs","Hasil Good (Pcs)"],["ng_pcs","Not Good (Pcs)"],["persentase_standard","% Standard"],["runtime","Runtime"],["idle_time","Idle Time"],["tool_prep_time","Tool Prep"],["efisiensi","Efisiensi"],["start_time","Start Matris"],["finish_time","Finish Matris"]];
-  if(!fin.size){$("#view").innerHTML='<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu">Belum ada riwayat jadwal produksi yang telah diselesaikan (di-finish).</div></div>';return}
-  $("#view").innerHTML=`<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu" style="margin-bottom:10px">Rekap riwayat produksi (hanya produk Good) per item produk.</div>
+  if(!fin.size){$(VW).innerHTML='<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu">Belum ada riwayat jadwal produksi yang telah diselesaikan (di-finish).</div></div>';return}
+  $(VW).innerHTML=`<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu" style="margin-bottom:10px">Rekap riwayat produksi (hanya produk Good) per item produk.</div>
   <div class="tools"><b>📥 Ekspor CSV (bisa dibuka di Excel):</b> dari <input id="r_a" type="number" min="1" value="1" style="width:80px"> sampai <input id="r_b" type="number" min="1" style="width:80px"><button class="btn" id="r_x">📊 Export</button></div>
   <div class="tools"><b>🗑️ Sembunyikan baris:</b> dari <input id="r_c" type="number" min="1" value="1" style="width:80px"> sampai <input id="r_d" type="number" min="1" style="width:80px"><button class="btn" id="r_h">Sembunyikan</button><button class="btn" id="r_r">🔄 Tampilkan semua</button><span id="msg"></span></div>
   <div class="tools"><input id="r_s" placeholder="🔍 Cari Kode Matris" style="min-width:220px"><span class="mu" id="r_n"></span></div><div class="tw" id="r_t"></div></div>`;
@@ -516,7 +511,7 @@ async function viewLaporan(){
 const BLN=["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"],HARI=["Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
 const ymd=d=>d.toLocaleDateString("sv"),pad=n=>String(n).padStart(2,"0"),wkOf=d=>d<=7?0:d<=14?1:d<=21?2:3;
 const sumBy=(rows,f)=>rows.filter(f).reduce((a,r)=>a+r.v,0);
-const errBox=e=>{$("#view").innerHTML=`<div class="card" style="color:var(--er)">${esc(e.message||e)}</div>`};
+const errBox=e=>{$(VW).innerHTML=`<div class="card" style="color:var(--er)">${esc(e.message||e)}</div>`};
 function bars(d,col,rot){
   const W=820,H=400,L=64,R=10,T=26,B=rot?120:50,mx=Math.max(1,...d.map(x=>x.v)),p=Math.pow(10,Math.floor(Math.log10(mx))),top=Math.ceil(mx/p)*p,bw=(W-L-R)/d.length,w=Math.min(70,bw*.7);
   let g="";
@@ -537,18 +532,18 @@ const tabsUI=(id,names)=>`<div class="tools">${names.map((n,i)=>`<button class="
 function tabsOn(id,n){document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{for(let i=0;i<n;i++)$("#"+id+i).style.display=i==b.dataset.tab?"block":"none"})}
 
 async function viewPunch(){
-  $("#view").innerHTML='<div class="card"><h3>📉 Grafik Akumulasi Total Punch (Plong)</h3><div class="mu">Memuat…</div></div>';
+  $(VW).innerHTML='<div class="card"><h3>📉 Grafik Akumulasi Total Punch (Plong)</h3><div class="mu">Memuat…</div></div>';
   let lg;try{lg=await fetchAll("log_every_15m","tanggal,id_jadwal,id_matris,jumlah")}catch(e){return errBox(e)}
   const mp={};
   lg.forEach(l=>{const t=String(l.tanggal||"").trim(),j=String(l.id_jadwal||"").trim(),m=String(l.id_matris||"").trim(),v=Math.trunc(+l.jumlah)||0;
     if(t&&j&&m){const k=t+"_"+j+"_"+m;if(!mp[k]||v>mp[k].v)mp[k]={t:t.slice(0,10),v}}});
   const rows=Object.values(mp);
-  if(!rows.some(r=>r.v>0)){$("#view").innerHTML='<div class="card"><h3>📉 Grafik Total Punch</h3><div class="mu">Belum ada data punch mesin yang tercatat (Jumlah &gt; 0).</div></div>';return}
+  if(!rows.some(r=>r.v>0)){$(VW).innerHTML='<div class="card"><h3>📉 Grafik Total Punch</h3><div class="mu">Belum ada data punch mesin yang tercatat (Jumlah &gt; 0).</div></div>';return}
   periodCharts(rows,"📉 Grafik Akumulasi Total Punch (Plong)","punch",["#fd7e14","#6f42c1",["#007bff","#d63384","#20c997"]]);
 }
 function periodCharts(rows,title,pf,C){
   const y0=new Date().getFullYear();
-  $("#view").innerHTML=`<div class="card"><h3>${title}</h3>${tabsUI("pt",["📅 Harian","🗓️ Mingguan","📆 Bulanan"])}</div>`;
+  $(VW).innerHTML=`<div class="card"><h3>${title}</h3>${tabsUI("pt",["📅 Harian","🗓️ Mingguan","📆 Bulanan"])}</div>`;
   $("#pt0").innerHTML=`<div class="tools">Tanggal acuan (Senin-Sabtu): <input type="date" id="pd" value="${today()}"></div><div id="pdc"></div>`;
   $("#pt1").innerHTML=`<div class="tools"><select id="pm" class="btn">${monthOpts()}</select><input type="number" id="pmy" value="${y0}" style="width:90px"></div><div id="pmc"></div>`;
   $("#pt2").innerHTML=`<div class="tools">Tahun: <input type="number" id="pby" value="${y0}" style="width:90px"></div><div id="pbc"></div>`;
@@ -564,11 +559,11 @@ function periodCharts(rows,title,pf,C){
 }
 
 async function viewMP(){
-  $("#view").innerHTML='<div class="card"><h3>👷 Grafik Man Power</h3><div class="mu">Memuat…</div></div>';
+  $(VW).innerHTML='<div class="card"><h3>👷 Grafik Man Power</h3><div class="mu">Memuat…</div></div>';
   let es,lo;try{[es,lo]=await Promise.all([q(sb.from("employee").select("Nama,Departemen")),q(sb.from("log_performa_operator").select("nama_operator"))])}catch(e){return errBox(e)}
   const names=[...new Set([...es.filter(e=>e.Nama&&["Produksi","Fabrikasi"].includes(e.Departemen)).map(e=>String(e.Nama).trim()),...lo.map(r=>String(r.nama_operator||"").trim()).filter(Boolean)])].sort();
   const d7=new Date();d7.setDate(d7.getDate()-7);
-  $("#view").innerHTML=`<div class="card"><h3>👷 Grafik Man Power</h3><div class="tools">Dari <input type="date" id="m_a" value="${ymd(d7)}"> sampai <input type="date" id="m_b" value="${today()}">
+  $(VW).innerHTML=`<div class="card"><h3>👷 Grafik Man Power</h3><div class="tools">Dari <input type="date" id="m_a" value="${ymd(d7)}"> sampai <input type="date" id="m_b" value="${today()}">
   <select id="m_n" class="btn"><option value="">- Pilih Nama Karyawan -</option>${names.map(n=>`<option>${esc(n)}</option>`).join("")}</select><button class="btn" id="m_go">🔍 Cek</button></div><div id="m_o"></div></div>`;
   $("#m_go").onclick=async()=>{
     const n=$("#m_n").value,a=$("#m_a").value,b=$("#m_b").value,o=$("#m_o");
@@ -589,12 +584,12 @@ async function viewMP(){
 }
 
 async function viewPause(){
-  $("#view").innerHTML='<div class="card"><h3>🚧 Grafik Analisa Kendala</h3><div class="mu">Memuat…</div></div>';
+  $(VW).innerHTML='<div class="card"><h3>🚧 Grafik Analisa Kendala</h3><div class="mu">Memuat…</div></div>';
   let pr;try{pr=await fetchAll("pause_reason")}catch(e){return errBox(e)}
   const rows=pr.filter(p=>p.start&&(+p.total_time||0)>0).map(p=>({t:String(p.start).replace("T"," ").split(".")[0].split("+")[0].slice(0,10),k:p.alasan_pause||"Tanpa Keterangan",m:(+p.total_time)/60}));
-  if(!rows.length){$("#view").innerHTML='<div class="card"><h3>🚧 Grafik Analisa Kendala</h3><div class="mu">Belum ada akumulasi waktu pause yang valid.</div></div>';return}
+  if(!rows.length){$(VW).innerHTML='<div class="card"><h3>🚧 Grafik Analisa Kendala</h3><div class="mu">Belum ada akumulasi waktu pause yang valid.</div></div>';return}
   const y0=new Date().getFullYear();
-  $("#view").innerHTML=`<div class="card"><h3>🚧 Grafik Analisa Kendala</h3><div class="mu" style="margin-bottom:8px">Akumulasi waktu terbuang (menit) per kategori alasan pause.</div>${tabsUI("zt",["📅 Harian","🗓️ Mingguan","📆 Bulanan"])}</div>`;
+  $(VW).innerHTML=`<div class="card"><h3>🚧 Grafik Analisa Kendala</h3><div class="mu" style="margin-bottom:8px">Akumulasi waktu terbuang (menit) per kategori alasan pause.</div>${tabsUI("zt",["📅 Harian","🗓️ Mingguan","📆 Bulanan"])}</div>`;
   $("#zt0").innerHTML=`<div class="tools"><input type="date" id="zd" value="${today()}"></div><div id="zdc"></div>`;
   $("#zt1").innerHTML=`<div class="tools"><select id="zm" class="btn">${monthOpts()}</select><input type="number" id="zmy" value="${y0}" style="width:90px"><select id="zw" class="btn">${[1,2,3,4].map(i=>`<option value="${i-1}">Minggu ${i}</option>`).join("")}</select></div><div id="zmc"></div>`;
   $("#zt2").innerHTML=`<div class="tools"><select id="zb" class="btn">${monthOpts()}</select><input type="number" id="zby" value="${y0}" style="width:90px"></div><div id="zbc"></div>`;
@@ -606,12 +601,12 @@ async function viewPause(){
   $("#zd").onchange=dH;$("#zm").onchange=$("#zmy").onchange=$("#zw").onchange=dM;$("#zb").onchange=$("#zby").onchange=dB;dH();dM();dB();
 }
 async function viewProduksi(){
-  $("#view").innerHTML='<div class="card"><h3>📈 Grafik Akumulasi Produksi</h3><div class="mu">Memuat…</div></div>';
+  $(VW).innerHTML='<div class="card"><h3>📈 Grafik Akumulasi Produksi</h3><div class="mu">Memuat…</div></div>';
   let jp,mf,tr;try{[jp,mf,tr]=await Promise.all([fetchAll("jadwal_produksi"),fetchAll("matris_factor","id,id_jadwal"),fetchAll("detail_matris_transactional","id_matris_factor,Qty_hasil")])}catch(e){return errBox(e)}
   const jm={};jp.forEach(j=>jm[String(j.id_jadwal)]=j.tanggal_eksekusi||j.tanggal);
   const fm={};mf.forEach(m=>{const t=jm[String(m.id_jadwal)];if(t)fm[String(m.id)]=String(t).slice(0,10)});
   const rows=tr.map(t=>({t:fm[String(t.id_matris_factor)],v:Math.trunc(+t.Qty_hasil)||0})).filter(r=>r.t&&r.v>0);
-  if(!rows.length){$("#view").innerHTML='<div class="card"><h3>📈 Grafik Akumulasi Produksi</h3><div class="mu">Belum ada data hasil produksi yang tercatat (Qty &gt; 0).</div></div>';return}
+  if(!rows.length){$(VW).innerHTML='<div class="card"><h3>📈 Grafik Akumulasi Produksi</h3><div class="mu">Belum ada data hasil produksi yang tercatat (Qty &gt; 0).</div></div>';return}
   periodCharts(rows,"📈 Grafik Akumulasi Produksi (Pcs)","produksi",["#28a745","#6f42c1",["#B5B528","#fd3b14","#1548C8"]]);
 }
 
@@ -630,13 +625,13 @@ function sbox(el,d,name,unit){
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));a.download=name+".csv";a.click()};
 }
 async function viewRuntime(){
-  $("#view").innerHTML='<div class="card"><h3>⏱️ Grafik Analisa Waktu Kinerja</h3><div class="mu">Memuat…</div></div>';
+  $(VW).innerHTML='<div class="card"><h3>⏱️ Grafik Analisa Waktu Kinerja</h3><div class="mu">Memuat…</div></div>';
   let jp,mf;try{[jp,mf]=await Promise.all([fetchAll("jadwal_produksi"),fetchAll("matris_factor","id_jadwal,actual_runtime,actual_idle,actual_tool_prep")])}catch(e){return errBox(e)}
   const jm={};jp.forEach(j=>jm[String(j.id_jadwal)]=j.tanggal_eksekusi||j.tanggal);
   const rows=mf.map(m=>({t:jm[String(m.id_jadwal)]&&String(jm[String(m.id_jadwal)]).slice(0,10),rt:(Math.trunc(+m.actual_runtime)||0)/60,it:(Math.trunc(+m.actual_idle)||0)/60,tp:(Math.trunc(+m.actual_tool_prep)||0)/60})).filter(r=>r.t&&r.rt+r.it+r.tp>0);
-  if(!rows.length){$("#view").innerHTML='<div class="card"><h3>⏱️ Grafik Analisa Waktu Kinerja</h3><div class="mu">Belum ada data waktu mesin yang tercatat.</div></div>';return}
+  if(!rows.length){$(VW).innerHTML='<div class="card"><h3>⏱️ Grafik Analisa Waktu Kinerja</h3><div class="mu">Belum ada data waktu mesin yang tercatat.</div></div>';return}
   const y0=new Date().getFullYear(),S3=(f,div)=>({it:sumBy(rows.map(r=>({t:r.t,v:r.it})),f)/div,tp:sumBy(rows.map(r=>({t:r.t,v:r.tp})),f)/div,rt:sumBy(rows.map(r=>({t:r.t,v:r.rt})),f)/div});
-  $("#view").innerHTML=`<div class="card"><h3>⏱️ Grafik Analisa Waktu Kinerja (Runtime vs Non-Produktif)</h3><div class="mu" style="margin-bottom:8px">Waktu mesin beroperasi dibanding waktu terbuang (Idle dan Tool Prep).</div>${tabsUI("rw",["📅 Harian","🗓️ Mingguan","📆 Bulanan"])}</div>`;
+  $(VW).innerHTML=`<div class="card"><h3>⏱️ Grafik Analisa Waktu Kinerja (Runtime vs Non-Produktif)</h3><div class="mu" style="margin-bottom:8px">Waktu mesin beroperasi dibanding waktu terbuang (Idle dan Tool Prep).</div>${tabsUI("rw",["📅 Harian","🗓️ Mingguan","📆 Bulanan"])}</div>`;
   $("#rw0").innerHTML=`<div class="tools">Tanggal acuan (Senin-Sabtu): <input type="date" id="rd" value="${today()}"></div><div id="rdc"></div>`;
   $("#rw1").innerHTML=`<div class="tools"><select id="rm" class="btn">${monthOpts()}</select><input type="number" id="rmy" value="${y0}" style="width:90px"></div><div id="rmc"></div>`;
   $("#rw2").innerHTML=`<div class="tools">Tahun: <input type="number" id="rby" value="${y0}" style="width:90px"></div><div id="rbc"></div>`;
@@ -651,6 +646,37 @@ async function viewRuntime(){
 (()=>{const a=document.querySelector(".app");
   try{if(localStorage.getItem("navMin")==="1")a.classList.add("min")}catch(e){}
   $("#navT").onclick=()=>{const m=a.classList.toggle("min");try{localStorage.setItem("navMin",m?"1":"0")}catch(e){}};})();
+// ===== HALAMAN GABUNGAN (tahap 1) =====
+function subTabs(host,tabs){
+  $(host).innerHTML=`<div class="tools" id="stb">${tabs.map((t,i)=>`<button class="btn" data-st="${i}">${t[0]}</button>`).join("")}</div><div id="sv"></div>`;
+  const run=i=>{timers.forEach(clearInterval);timers=[];VW="#sv";document.querySelectorAll("[data-st]").forEach(b=>b.classList.toggle("on",+b.dataset.st===i));tabs[i][1]()};
+  $("#stb").onclick=e=>{const b=e.target.closest("[data-st]");if(b)run(+b.dataset.st)};
+  run(0);
+}
+const viewAnalytics=()=>subTabs("#view",[["📉 Total Punch",viewPunch],["👷 Man Power",viewMP],["🚧 Analisis Problem",viewPause],["⏱️ Runtime",viewRuntime],["📈 Produksi",viewProduksi]]);
+function viewLog15(){$(VW).innerHTML='<div class="card"><h3>⏱️ Log Progress (15 menit)</h3><div id="lgp"></div></div>';tbl($("#lgp"),"log_every_15m","id",200)}
+const viewDataLog=()=>subTabs("#view",[["📁 Log Laporan",viewLaporan],["⏱️ Log Progress",viewLog15]]);
+const viewOperator=()=>subTabs("#view",[["👷 Operator",opTab],["🔑 Kartu Backup",viewKartu]]);
+async function opTab(){
+  $(VW).innerHTML=`<div class="card"><h3>👷 Tambah / Edit Operator</h3>
+  <div class="row"><div style="flex:1;min-width:150px">${fld("o_id","Employee ID")}</div><div style="flex:2;min-width:180px">${fld("o_nm","Nama")}</div><div style="flex:1;min-width:150px">${fld("o_rf","UID RFID")}</div></div>
+  <div class="row" style="margin-top:8px"><div style="flex:1;min-width:150px">${fld("o_dp","Departemen")}</div><div style="flex:1;min-width:150px">${fld("o_ar","Area Kerja")}</div></div>
+  <div class="tools" style="margin-top:10px"><button class="btn" id="o_sv">💾 Simpan</button><span id="msg"></span></div></div>
+  <div class="card" style="margin-top:16px"><h3>Daftar Operator</h3><div id="o_l"></div></div>`;
+  const load=async()=>{
+    const r=await q(sb.from("employee").select("*").order("Nama"));
+    $("#o_l").innerHTML=`<div class="tw"><table><thead><tr><th>ID</th><th>Nama</th><th>RFID</th><th>Departemen</th><th>Area Kerja</th><th>Aksi</th></tr></thead><tbody>${r.map(e=>`<tr><td>${esc(e.EmployeeID)}</td><td>${esc(e.Nama)}</td><td>${esc(e.RFID||"-")}</td><td>${esc(e.Departemen||"-")}</td><td>${esc(e.area_kerja||"-")}</td><td><button class="btn" data-a="e" data-k="${esc(e.EmployeeID)}">✏️</button> <button class="btn" data-a="d" data-k="${esc(e.EmployeeID)}">🗑️</button></td></tr>`).join("")}</tbody></table></div>`;
+    $("#o_l").onclick=ev=>{const b=ev.target.closest("button");if(!b)return;const k=b.dataset.k,e=r.find(x=>x.EmployeeID===k);
+      if(b.dataset.a==="e"){$("#o_id").value=k;$("#o_id").readOnly=true;$("#o_nm").value=e.Nama||"";$("#o_rf").value=e.RFID||"";$("#o_dp").value=e.Departemen||"";$("#o_ar").value=e.area_kerja||""}
+      else if(confirm("Hapus operator "+e.Nama+"?"))act(()=>q(sb.from("employee").delete().eq("EmployeeID",k)),load)};
+  };
+  load();
+  $("#o_sv").onclick=()=>act(async()=>{
+    const id=$("#o_id").value.trim(),nm=$("#o_nm").value.trim();if(!id||!nm)throw Error("Employee ID dan Nama wajib diisi");
+    await q(sb.from("employee").upsert({EmployeeID:id,Nama:nm,RFID:$("#o_rf").value.trim().toUpperCase(),Departemen:$("#o_dp").value.trim(),area_kerja:$("#o_ar").value.trim()}));
+    $("#o_id").readOnly=false;
+  },load);
+}
 go("dash");
 </script>
 </body>
