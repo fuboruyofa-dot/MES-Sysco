@@ -65,8 +65,8 @@ input,.btn{padding:7px 10px;border:1px solid var(--bd);border-radius:8px;backgro
 </div>
 <script>
 // ===== KONFIGURASI =====
-const SUPABASE_URL="https://lwbzvvpnxippwdzwazte.supabase.co";
-const SUPABASE_KEY="sb_publishable_RrDJZ3_Tyqv9-HYzY84skg_EEpORgVq";
+const SUPABASE_URL="https://xngwtqrbrgowkaqweizo.supabase.co";
+const SUPABASE_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhuZ3d0cXJicmdvd2thcXdlaXpvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNDMxOTYsImV4cCI6MjEwNzYxOTE5Nn0.NskGoO0u1SIiV3lBDfdzqGlK-H50zVaVN1RbI_bR0MA";
 const MQTT_URL="wss://broker.hivemq.com:8884/mqtt"; // port WebSocket TLS HiveMQ (1883 hanya untuk TCP)
 const MQTT_TOPIC="mesin/produksi/counter";
 
@@ -288,37 +288,81 @@ async function hadirList(){
 }
 
 async function viewMatris(){
-  const [ms,ds,sd,dt]=await Promise.all([q(sb.from("master_matris").select("*").order("id_matris")),q(sb.from("detail_matris").select("*")),q(sb.from("master_standard").select("id_standard")),q(sb.from("downtime_matris").select("*"))]);
-  const dts=[...dt].sort((a,b)=>String(b.timestamp_OFF||"0000").localeCompare(String(a.timestamp_OFF||"0000")));
-  const by={};ds.forEach(d=>(by[d.id_matris]??=[]).push(d));
-  $(VW).innerHTML=`<div class="card"><h3>📦 Tambah / Edit Matris</h3>
-  <div class="tools"><input id="m_id" placeholder="Kode Matris (PC102)"><select id="m_std">${sd.map(x=>`<option>${esc(x.id_standard)}</option>`).join("")}</select></div>
-  <textarea id="m_p" rows="4" style="width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)" placeholder="Satu produk per baris: Nama Produk, Qty per plong&#10;Contoh: Bracket A, 2"></textarea>
-  <div class="tools" style="margin-top:8px"><button class="btn" id="m_save">💾 Simpan Matris</button><span id="msg"></span></div></div>
-  <div class="card" style="margin-top:16px"><h3>Daftar Matris</h3><div class="tw"><table><thead><tr><th>Matris</th><th>Standard</th><th>Status</th><th>Produk (qty/plong)</th><th>Aksi</th></tr></thead><tbody>${ms.map(m=>`<tr><td>${esc(m.id_matris)}</td><td>${esc(m.id_standard)}</td><td>${String(m.status||"ON").toUpperCase()==="OFF"?"🔴 OFF":"🟢 ON"}</td><td>${(by[m.id_matris]||[]).map(d=>esc(d.nama_item)+" ("+esc(d.qty_per_cetakan)+")").join(", ")}</td><td><button class="btn" data-a="t" data-k="${esc(m.id_matris)}">ON/OFF</button> <button class="btn" data-a="e" data-k="${esc(m.id_matris)}">✏️ Edit</button> <button class="btn" data-a="d" data-k="${esc(m.id_matris)}">🗑️</button></td></tr>`).join("")}</tbody></table></div></div>
-  <div class="card" style="margin-top:16px"><h3>🕒 Riwayat Log Perbaikan Matris</h3>${dts.length?`<div class="tw"><table><thead><tr><th>No</th><th>ID Log</th><th>ID Matris</th><th>Umur Saat Rusak</th><th>Waktu Rusak (OFF)</th><th>Waktu Selesai (ON)</th></tr></thead><tbody>${dts.map((d,i)=>`<tr><td>${i+1}</td><td>${esc(d.id||"-")}</td><td>${esc(d.id_matris||"-")}</td><td>${(Math.trunc(+d.punch_when_break)||0).toLocaleString("id-ID")} Plong</td><td>${esc(d.timestamp_OFF||"-")}</td><td>${d.timestamp_ON&&!["","None","null"].includes(String(d.timestamp_ON).trim())?esc(d.timestamp_ON):"⚠️ Belum Selesai (Masih OFF)"}</td></tr>`).join("")}</tbody></table></div>`:'<div class="mu">Belum ada riwayat kerusakan matris yang tercatat.</div>'}</div>`;
-  const tog=k=>{const m=ms.find(x=>x.id_matris===k),w=now(),off=String(m.status||"ON").toUpperCase()==="OFF";
-    act(async()=>{
-      if(off){await q(sb.from("master_matris").update({status:"ON",matris_age:0}).eq("id_matris",k));
-        for(const r of await q(sb.from("downtime_matris").select("id").eq("id_matris",k).is("timestamp_ON",null)))await q(sb.from("downtime_matris").update({timestamp_ON:w}).eq("id",r.id))}
-      else{await q(sb.from("master_matris").update({status:"OFF"}).eq("id_matris",k));
-        await q(sb.from("downtime_matris").insert({id:"DT-"+crypto.randomUUID().slice(0,8),id_matris:k,timestamp_OFF:w,punch_when_break:Math.trunc(+m.matris_age||0)}))}
-    },viewMatris)};
-  $(VW).onclick=e=>{
-    const b=e.target.closest("button[data-a]");if(!b)return;const k=b.dataset.k;
-    if(b.dataset.a==="e"){const m=ms.find(x=>x.id_matris===k);$("#m_id").value=k;$("#m_id").readOnly=true;$("#m_std").value=m.id_standard;
-      $("#m_p").value=(by[k]||[]).map(d=>d.nama_item+", "+d.qty_per_cetakan).join("\n");window.scrollTo(0,0)}
-    else if(b.dataset.a==="t")tog(k);else if(confirm("Hapus matris "+k+"?"))act(async()=>{await q(sb.from("detail_matris").delete().eq("id_matris",k));await q(sb.from("master_matris").delete().eq("id_matris",k))},viewMatris);
+  $(VW).innerHTML='<div class="card"><div class="tools"><h3 style="margin:0;flex:1;min-width:180px">📦 Daftar Matris</h3><input id="mq" placeholder="🔍 Cari matris / produk" style="min-width:200px"><button class="btn on" id="madd">➕ Tambah Matris</button><span id="msg"></span></div><div id="ml" class="mu">Memuat…</div></div><div class="card" style="margin-top:16px"><h3>🕒 Log Perbaikan Matris</h3><div id="mg"></div></div><div id="mm" class="mo"></div>';
+  let MM=[],DM=[],DT=[],SD=[],PR=null;
+  const isOff=m=>String(m.status||"ON").toUpperCase()==="OFF";
+  const load=async()=>{
+    try{[MM,DM,DT,SD]=await Promise.all([fetchAll("master_matris"),fetchAll("detail_matris"),fetchAll("downtime_matris"),fetchAll("master_standard")]);CJ=null;draw()}
+    catch(e){$("#ml").innerHTML=`<span style="color:var(--er)">${esc(e.message||e)}</span>`}
   };
-  $("#m_save").onclick=()=>act(async()=>{
-    const id=$("#m_id").value.trim();if(!id)throw Error("Kode Matris tidak boleh kosong");
-    const items=$("#m_p").value.split("\n").map(l=>l.split(",")).filter(a=>a[0].trim()).map(a=>({id_matris:id,nama_item:a[0].trim(),qty_per_cetakan:Math.max(1,parseInt(a[1])||1)}));
-    const ada=ms.some(m=>m.id_matris===id);
-    if(ada){await q(sb.from("master_matris").update({id_standard:$("#m_std").value}).eq("id_matris",id));await q(sb.from("detail_matris").delete().eq("id_matris",id))}
-    else await q(sb.from("master_matris").insert({id_matris:id,id_standard:$("#m_std").value}));
-    if(items.length)await q(sb.from("detail_matris").insert(items));
-  },viewMatris);
+  const draw=()=>{
+    const k=$("#mq").value.trim().toLowerCase(),by={};DM.forEach(d=>(by[d.id_matris]??=[]).push(d));
+    const rows=[...MM].sort((a,b)=>String(a.id_matris).localeCompare(String(b.id_matris))).filter(m=>!k||(m.id_matris+" "+(by[m.id_matris]||[]).map(d=>d.nama_item+" "+(d.id_produk||"")).join(" ")).toLowerCase().includes(k));
+    $("#ml").innerHTML=rows.length?`<div class="tw"><table><thead><tr><th>ID Matris</th><th>Standard</th><th>Produk (ID · nama × qty)</th><th>Jml Produk/Plong</th><th>Aksi</th></tr></thead><tbody>${rows.map(m=>{
+      const it=by[m.id_matris]||[],off=isOff(m),a=esc(m.id_matris);
+      return`<tr><td><b>${a}</b></td><td>${esc(m.id_standard||"-")}</td><td style="white-space:normal;min-width:260px">${it.map(d=>`<div><span class="mu" style="font-family:monospace">${esc(d.id_produk||"-")}</span> ${esc(d.nama_item)} × ${esc(d.qty_per_cetakan)}</div>`).join("")||"-"}</td><td>${it.reduce((s,d)=>s+(+d.qty_per_cetakan||0),0)}</td>
+      <td><button class="btn" data-t="${a}" title="Klik untuk ${off?"menyalakan":"mematikan"}" style="background:${off?"var(--er)":"var(--ok)"};color:#fff;border-color:transparent;min-width:60px">${off?"OFF":"ON"}</button> <button class="btn" data-e="${a}">✏️</button> <button class="btn" data-d="${a}">🗑️</button></td></tr>`}).join("")}</tbody></table></div>`:'<div class="mu">Belum ada matris.</div>';
+    const dts=[...DT].sort((a,b)=>String(b.timestamp_OFF||"0").localeCompare(String(a.timestamp_OFF||"0")));
+    const dur=d=>{const a=tparse(d.timestamp_OFF),b=tparse(d.timestamp_ON);if(!a||!b)return"-";const m=Math.max(0,Math.round((b-a)/6e4));return m>=60?Math.floor(m/60)+" j "+m%60+" m":m+" m"};
+    $("#mg").innerHTML=dts.length?`<div class="tw"><table><thead><tr><th>No</th><th>ID Matris</th><th>Umur Saat Rusak</th><th>Waktu OFF</th><th>Waktu ON</th><th>Durasi</th><th>Keterangan</th></tr></thead><tbody>${dts.map((d,i)=>`<tr><td>${i+1}</td><td><b>${esc(d.id_matris)}</b></td><td>${(Math.trunc(+d.punch_when_break)||0).toLocaleString("id-ID")} plong</td><td>${esc(d.timestamp_OFF||"-")}</td><td>${d.timestamp_ON?esc(d.timestamp_ON):'<span style="color:var(--er)">⚠️ Masih OFF</span>'}</td><td>${dur(d)}</td><td style="white-space:normal;min-width:200px">${esc(d.keterangan||"-")}</td></tr>`).join("")}</tbody></table></div>`:'<div class="mu">Belum ada riwayat perbaikan matris.</div>';
+  };
+  $("#mq").oninput=draw;$("#madd").onclick=()=>openM(null);
+  $("#ml").onclick=e=>{
+    const b=e.target.closest("button");if(!b)return;
+    if(b.dataset.e)openM(b.dataset.e);
+    else if(b.dataset.t){const m=MM.find(x=>x.id_matris===b.dataset.t);
+      if(isOff(m))act(async()=>{await q(sb.from("master_matris").update({status:"ON",matris_age:0}).eq("id_matris",m.id_matris));
+        for(const r of await q(sb.from("downtime_matris").select("id").eq("id_matris",m.id_matris).is("timestamp_ON",null)))await q(sb.from("downtime_matris").update({timestamp_ON:now()}).eq("id",r.id))},load);
+      else openOff(m)}
+    else if(b.dataset.d&&confirm("Hapus matris "+b.dataset.d+"?"))act(async()=>{
+      const k=b.dataset.d;
+      if((await q(sb.from("matris_factor").select("id").eq("id_matris",k).limit(1))).length||(await q(sb.from("downtime_matris").select("id").eq("id_matris",k).limit(1))).length)
+        throw Error("Matris sudah dipakai di jadwal/riwayat sehingga tidak bisa dihapus. Gunakan tombol OFF.");
+      await q(sb.from("detail_matris").delete().eq("id_matris",k));await q(sb.from("master_matris").delete().eq("id_matris",k))},load);
+  };
+  function modal(html){const box=$("#mm");box.className="mo on";box.innerHTML=`<div class="md">${html}</div>`;return box}
+  const act2=async(fn,done)=>{try{await fn();done&&done()}catch(e){$("#msg2").innerHTML=`<span style="color:var(--er)">❌ ${esc(e.message||e)}</span>`}};
+  function openOff(m){
+    const box=modal(`<div class="tools"><h3 style="margin:0;flex:1">🔴 Matikan matris ${esc(m.id_matris)}</h3><button class="btn" id="mx">✕</button></div>
+      <label class="mu">Keterangan (alasan OFF / kerusakan) <span style="color:var(--er)">*</span><br><textarea id="mk" rows="3" style="width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)"></textarea></label>
+      <div class="tools" style="margin-top:10px"><button class="btn" id="mok" style="background:var(--er);color:#fff;border-color:transparent">Matikan matris</button><button class="btn" id="mcl">Batal</button><span id="msg2"></span></div>`);
+    const close=()=>box.className="mo";$("#mx").onclick=$("#mcl").onclick=close;
+    $("#mok").onclick=()=>act2(async()=>{const k=$("#mk").value.trim();if(!k)throw Error("Keterangan wajib diisi");
+      await q(sb.from("master_matris").update({status:"OFF"}).eq("id_matris",m.id_matris));
+      await q(sb.from("downtime_matris").insert({id_matris:m.id_matris,timestamp_OFF:now(),punch_when_break:Math.trunc(+m.matris_age||0),keterangan:k}))},()=>{close();load()});
+  }
+  async function openM(id){
+    modal("Memuat daftar produk…");
+    try{if(!PR)PR=await fetchAll("produk")}catch(e){$("#mm .md").innerHTML=`<span style="color:var(--er)">${esc(e.message||e)}</span> <button class="btn" id="mx">Tutup</button>`;$("#mx").onclick=()=>$("#mm").className="mo";return}
+    let R=id?DM.filter(d=>d.id_matris===id).map(d=>({p:d.id_produk||"-",n:d.nama_item,q:+d.qty_per_cetakan||1})):[];
+    const cur=MM.find(m=>m.id_matris===id);
+    const box=modal(`<div class="tools"><h3 style="margin:0;flex:1">${id?"✏️ Edit Matris":"➕ Tambah Matris"}</h3><button class="btn" id="mx">✕</button></div>
+      <div class="tools"><input id="mid" placeholder="ID Matris (contoh PC102)" value="${esc(id||"")}" ${id?"readonly":""}>
+      <select id="mstd" class="btn"><option value="">- Standard (STD) -</option>${SD.map(x=>`<option value="${esc(x.id_standard)}" ${cur&&cur.id_standard===x.id_standard?"selected":""}>${esc(x.id_standard)} — ${esc(x.nama_kategori||"")}</option>`).join("")}</select></div>
+      <input id="mpq" placeholder="🔍 Ketik nama atau ID produk untuk ditambahkan…" style="width:100%" autocomplete="off"><div id="mps"></div><div id="mpr"></div>
+      <div class="tools" style="margin-top:10px"><button class="btn on" id="msv">💾 Simpan</button><button class="btn" id="mcl">Batal</button><span id="msg2"></span></div>`);
+    const close=()=>box.className="mo";$("#mx").onclick=$("#mcl").onclick=close;
+    const rR=()=>{$("#mpr").innerHTML=R.length?`<div class="tw" style="margin-top:8px"><table><thead><tr><th>ID Produk</th><th>Nama</th><th>Jumlah/plong</th><th></th></tr></thead><tbody>${R.map((r,i)=>`<tr><td style="font-family:monospace">${esc(r.p)}</td><td style="white-space:normal">${esc(r.n)}</td><td><input type="number" min="1" value="${r.q}" data-q="${i}" style="width:80px"></td><td><button class="btn" data-x="${i}">🗑️</button></td></tr>`).join("")}</tbody></table></div>`:'<div class="mu" style="margin-top:8px">Belum ada produk.</div>'};
+    $("#mpq").oninput=()=>{const v=$("#mpq").value.trim().toLowerCase();if(v.length<2){$("#mps").innerHTML="";return}
+      const r=PR.filter(p=>p.nama_produk.toLowerCase().includes(v)||String(p.id_produk).toLowerCase().includes(v)).slice(0,12);
+      $("#mps").innerHTML=r.length?`<div class="tw" style="max-height:220px;margin-top:6px">${r.map(p=>`<div class="sgi" data-p="${esc(p.id_produk)}" data-n="${esc(p.nama_produk)}" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--bd)"><b class="mu" style="font-family:monospace">${esc(p.id_produk)}</b> &nbsp; ${esc(p.nama_produk)}</div>`).join("")}</div>`:'<div class="mu" style="padding:6px">Produk tidak ditemukan di daftar produk.</div>'};
+    box.onclick=e=>{const s=e.target.closest(".sgi");
+      if(s){if(!R.some(r=>r.p===s.dataset.p))R.push({p:s.dataset.p,n:s.dataset.n,q:1});$("#mps").innerHTML="";$("#mpq").value="";rR();return}
+      const b=e.target.closest("button[data-x]");if(b){R.splice(+b.dataset.x,1);rR()}};
+    box.onchange=e=>{const t=e.target;if(t.dataset.q!=null)R[+t.dataset.q].q=Math.max(1,parseInt(t.value)||1)};
+    $("#msv").onclick=()=>act2(async()=>{
+      const mid=$("#mid").value.trim(),std=$("#mstd").value||null;
+      if(!mid)throw Error("ID matris wajib diisi");if(!R.length)throw Error("Tambahkan minimal satu produk");
+      if(id)await q(sb.from("master_matris").update({id_standard:std}).eq("id_matris",id));
+      else{if(MM.some(m=>m.id_matris===mid))throw Error("ID matris sudah ada");await q(sb.from("master_matris").insert({id_matris:mid,id_standard:std,status:"ON",matris_age:0}))}
+      await q(sb.from("detail_matris").delete().eq("id_matris",mid));
+      await q(sb.from("detail_matris").insert(R.map(r=>({id_matris:mid,nama_item:r.n,qty_per_cetakan:String(r.q),id_produk:r.p==="-"?null:r.p}))));
+    },()=>{close();load()});
+    rR();
+  }
+  load();
 }
+
 let CJ=null;
 async function viewJadwal(){
   $(VW).innerHTML='<div class="card"><div class="tools"><h3 style="margin:0;flex:1;min-width:200px">🏭 Log Jadwal Produksi</h3><label class="mu">Dari <input type="date" id="jf"></label><label class="mu">s/d <input type="date" id="jt"></label><button class="btn on" id="jadd">➕ Tambah Jadwal</button></div><div id="jl" class="mu">Memuat…</div></div><div id="jm" class="mo"></div>';
