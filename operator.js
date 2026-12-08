@@ -192,3 +192,33 @@ viewLaporan=async()=>{
 };
 go("dash");
 })();
+
+// ===== OEE STABIL: selama data dimuat ulang, tampilkan data lengkap terakhir =====
+(()=>{
+const KEYS=["trs","map","rt","it","std","layer"];
+const ambil=()=>Object.fromEntries(KEYS.map(k=>[k,S[k]]));
+let snap=null,proses=null;
+const baseLoad=loadOEE,baseRender=renderLive;
+loadOEE=()=>{
+  if(proses)return proses; // cegah dua pemuatan bertumpuk
+  snap=ambil();
+  proses=baseLoad().catch(e=>{Object.assign(S,snap);throw e}).finally(()=>{proses=null;snap=null});
+  return proses;
+};
+renderLive=()=>{
+  if(!snap)return baseRender();
+  const sementara=ambil();
+  Object.assign(S,snap);
+  try{baseRender()}finally{Object.assign(S,sementara)}
+};
+})();
+
+// ===== OEE: A, P, Q dibatasi 0–100% dulu, baru dikalikan (sama dengan rekap database) =====
+(()=>{
+const baseCompute=compute,batas=v=>Math.max(0,Math.min(v,100));
+compute=()=>{
+  const r=baseCompute(),A=batas(r.A),P=batas(r.P),Q=batas(r.Q);
+  return{...r,A,P,Q,oee:A*P*Q/10000};
+};
+renderLive();
+})();
