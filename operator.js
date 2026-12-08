@@ -144,3 +144,51 @@ go=id=>{
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.id===id));view();
 };
 })();
+
+// ===== REALTIME OEE, RUNTIME, DAN LOG LAPORAN =====
+(()=>{
+const TW="mesin/produksi/waktu";let L=null,rows=[];
+const live=m=>L&&Date.now()-L.at<10000&&L.m===m;
+const baseLive=renderLive;
+renderLive=()=>{if(live(S.matris)){S.rt=L.rt;S.it=L.it}baseLive()};
+function drawRt(){
+  const el=$("#rt");if(!el)return;
+  let r=0,i=0,t=0;
+  for(const x of rows){const l=live(x.m);r+=l?L.rt:x.r;i+=l?L.it:x.i;t+=l?L.tp:x.t}
+  const tot=r+i+t||1,bar=(n,v,c)=>`<div class="bar"><div class="t"><span>${n}</span><b>${f1(v/60)} menit</b></div><div class="tr"><div class="f" style="width:${v/tot*100}%;background:${c}"></div></div></div>`;
+  el.innerHTML=bar("Runtime",r,"var(--ok)")+bar("Idle Time",i,"var(--wa)")+bar("Tool Prep",t,"var(--ac)");
+}
+pollRuntime=async()=>{
+  try{
+    const j=(await q(sb.from("jadwal_produksi").select("id_jadwal").eq("tanggal_eksekusi",today())))[0];
+    if(!j){rows=[];return drawRt()}
+    const mf=await q(sb.from("matris_factor").select("*").eq("id_jadwal",j.id_jadwal));
+    const lg=await q(sb.from("log_every_15m").select("*").eq("id_jadwal",j.id_jadwal));
+    rows=mf.map(m=>{const a=lg.filter(l=>l.id_matris===m.id_matris),mx=(k,v)=>Math.max(+v||0,...a.map(l=>+l[k]||0));
+      return{m:m.id_matris,r:mx("runtime",m.actual_runtime),i:mx("idle_time",m.actual_idle),t:mx("tool_prep_time",m.actual_tool_prep)}});
+    drawRt();
+  }catch(e){console.error(e)}
+};
+mc.subscribe(TW);mc.on("connect",()=>mc.subscribe(TW));
+mc.on("message",(t,msg)=>{
+  if(t!==TW)return;
+  const[,rt,it,tp,m]=msg.toString().split(",");
+  L={rt:+rt,it:+it,tp:+tp,m,at:Date.now()};renderLive();drawRt();
+});
+setInterval(()=>{if($("#rt"))pollRuntime()},10000);
+
+// Log Laporan: tampilkan juga matris yang sudah direkap walau hari belum di-Finish
+const baseLap=viewLaporan;
+viewLaporan=async()=>{
+  const orig=fetchAll;
+  const all=Promise.all([orig("jadwal_produksi"),orig("matris_factor")]);
+  fetchAll=async(t,c)=>{
+    if(t!=="jadwal_produksi"&&t!=="matris_factor")return orig(t,c);
+    const[jp,mf]=await all,done=new Set(jp.filter(j=>j.finish_time).map(j=>j.id_jadwal));
+    if(t==="matris_factor")return mf.filter(m=>done.has(m.id_jadwal)||m.finish_time);
+    return jp.map(j=>({...j,finish_time:j.finish_time||mf.find(m=>m.id_jadwal===j.id_jadwal&&m.finish_time)?.finish_time}));
+  };
+  try{await baseLap()}finally{fetchAll=orig}
+};
+go("dash");
+})();
