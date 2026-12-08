@@ -222,3 +222,56 @@ compute=()=>{
 };
 renderLive();
 })();
+
+// ===== JADWAL: target per produk, dan tetap bisa diedit setelah berjalan =====
+window.simpanJadwal=async(jid,d,R)=>{
+  let id=jid;
+  if(!jid&&(await q(sb.from("jadwal_produksi").select("id_jadwal").eq("tanggal_eksekusi",d))).length)throw Error("Tanggal "+d+" sudah punya jadwal. Edit jadwal yang ada.");
+  const old=jid?await q(sb.from("matris_factor").select("*").eq("id_jadwal",jid)):[];
+  const sa=(await q(sb.from("sesi_aktif").select("matris_kerja").eq("id",1)))[0]||{};
+  const plan=[];
+  // periksa semua dulu, baru menulis
+  for(const m of old){
+    const tr=await q(sb.from("detail_matris_transactional").select("*").eq("id_matris_factor",m.id));
+    const r=R.find(x=>x.id===m.id_matris),aktif=d===today()&&sa.matris_kerja===m.id_matris;
+    const jalan=aktif||+m.actual_punch>0||!!m.start_time||!!m.finish_time||tr.some(t=>+t.Qty_hasil>0||+t.not_good>0);
+    if(!r&&jalan)throw Error("Matris "+m.id_matris+" sudah berjalan, tidak bisa dihapus.");
+    const hapus=r?tr.filter(t=>!r.items.some(x=>x.n===t.nama_item)):tr;
+    if(r&&jalan&&r.layer!==+m.jumlah_layer)throw Error("Layer "+m.id_matris+" tidak bisa diubah setelah berjalan.");
+    if(r&&hapus.some(t=>aktif||+t.Qty_hasil>0||+t.not_good>0))throw Error("Produk di "+m.id_matris+" sudah/sedang diproduksi. Pakai tombol Hitungan OFF di menu Operator.");
+    if(r&&aktif&&!S.mqtt&&r.items.some(x=>!tr.some(t=>t.nama_item===x.n)))throw Error("MQTT terputus, produk belum bisa ditambahkan ke matris aktif.");
+    plan.push({m,tr,r,hapus,aktif});
+  }
+  if(!id){const jp=await q(sb.from("jadwal_produksi").insert({tanggal_eksekusi:d}).select("id_jadwal"));id=jp[0]?.id_jadwal;if(!id)throw Error("Gagal mendapatkan ID jadwal baru")}
+  const baris=(mfid,x,ref)=>({id_matris_factor:mfid,nama_item:x.n,Qty:x.v,status:"Plan",last_punch_reference:ref});
+  for(const{m,tr,r,hapus,aktif}of plan){
+    for(const t of hapus)await q(sb.from("detail_matris_transactional").delete().eq("id",t.id));
+    if(!r){await q(sb.from("matris_factor").delete().eq("id",m.id));continue}
+    await q(sb.from("matris_factor").update({jumlah_layer:r.layer,target_punch:r.req}).eq("id",m.id));
+    // produk baru mulai dihitung dari counter saat ini, bukan dari nol
+    const ref=aktif?Math.trunc(S.cycle||S.dbCycle)||0:+m.actual_punch||0;
+    for(const x of r.items){
+      const t=tr.find(t=>t.nama_item===x.n);
+      if(t)await q(sb.from("detail_matris_transactional").update({Qty:x.v}).eq("id",t.id));
+      else await q(sb.from("detail_matris_transactional").insert(baris(m.id,x,ref)));
+    }
+  }
+  for(const r of R.filter(r=>!old.some(m=>m.id_matris===r.id))){
+    const mf=await q(sb.from("matris_factor").insert({id_jadwal:id,id_matris:r.id,jumlah_layer:r.layer,target_punch:r.req}).select("id"));
+    await q(sb.from("detail_matris_transactional").insert(r.items.map(x=>baris(mf[0].id,x,0))));
+  }
+};
+(()=>{
+  let src=viewJadwal.toString(),ok=true;
+  const ganti=(a,b)=>{if(!src.includes(a))ok=false;src=src.replace(a,()=>b)};
+  ganti('qty:tr.reduce((a,x)=>a+(+x.Qty||0),0)||1000','qty:Math.max(0,...tr.map(x=>+x.Qty||0))||1000');
+  ganti('lub=a.reduce((s,x)=>s+x.q,0),req=lub?Math.ceil(m.qty/(lub*m.layer)):0;','req=Math.max(0,...a.map(x=>Math.ceil(m.qty/(x.q*m.layer))));');
+  ganti('Target <input type="number"','Target per produk <input type="number"');
+  ganti('= ${req} plong','· total ${m.qty*a.length} pcs = ${req} plong');
+  ganti('const lub=a.reduce((s,x)=>s+x.q,0),req=Math.ceil(m.qty/(lub*m.layer));','const req=Math.max(...a.map(x=>Math.ceil(m.qty/(x.q*m.layer))));');
+  ganti('v:Math.floor(req*x.q*m.layer)','v:m.qty');
+  const i=src.indexOf('let id=jid;'),j=src.indexOf('},()=>{close();loadJ()});',i);
+  if(i<0||j<0)ok=false;else src=src.slice(0,i)+'await simpanJadwal(jid,d,R);\n    '+src.slice(j);
+  if(ok)(0,eval)("viewJadwal="+src);
+  else alert("Perubahan Penjadwalan tidak diterapkan: HTML admin berbeda dari versi yang diharapkan.");
+})();
