@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 :root{--bg:#F4F4F5;--card:#fff;--tx:#111827;--mu:#6B7280;--bd:rgba(0,0,0,.09);--ac:#F97316;--ac-d:#EA580C;--ac-dim:rgba(249,115,22,.10);--ok:#22C55E;--wa:#F97316;--er:#EF4444;--ye:#EAB308}
 *{box-sizing:border-box}
@@ -527,49 +528,94 @@ function renderTarget(){
 // ===== LAPORAN =====
 async function fetchAll(t,c="*"){let o=[],i=0;for(;;){const r=await q(sb.from(t).select(c).range(i,i+999));o=o.concat(r);if(r.length<1000)return o;i+=1000}}
 const fmtW=d=>{d=Math.trunc(+d)||0;if(d<=0)return"0s";const h=Math.floor(d/3600),m=Math.floor(d%3600/60),x=d%60;return h?`${h}h ${m}m ${x}s`:m?`${m}m ${x}s`:`${x}s`};
+function exportXlsx(name,head,rows){
+  if(!window.XLSX){alert("Library Excel belum termuat. Periksa koneksi internet lalu coba lagi.");return}
+  const ws=XLSX.utils.aoa_to_sheet([head,...rows]);
+  ws["!cols"]=head.map((h,i)=>({wch:Math.min(42,Math.max(String(h).length+2,...rows.slice(0,200).map(r=>String(r[i]??"").length+2)))}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Data");XLSX.writeFile(wb,name+".xlsx");
+}
+function exportPdf(title,sub,head,rows,grp){
+  const w=window.open("","_blank");if(!w){alert("Izinkan popup untuk export PDF");return}
+  let sh=0,pg=null;
+  const body=rows.map((r,i)=>{const g=grp?grp[i]:i,nw=g!==pg;if(nw&&pg!==null)sh^=1;pg=g;
+    return`<tr style="${nw&&grp?"border-top:2px solid #F97316;":""}${sh&&grp?"background:#FFF7ED;":""}">${r.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`}).join("");
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:Inter,Arial,sans-serif;color:#111827;padding:16px}h1{font-size:18px;margin:0 0 4px;color:#F97316}table{width:100%;border-collapse:collapse}th{background:#F97316;color:#fff;padding:5px;text-align:left;font-size:9px}td{padding:4px 5px;border-bottom:1px solid #eee;font-size:9px}@page{size:A4 landscape;margin:10mm}</style></head><body><h1>${esc(title)}</h1><div style="color:#6B7280;font-size:10px;margin-bottom:10px">${esc(sub)} · Dicetak ${new Date().toLocaleString("id-ID")} · ${rows.length} baris</div><table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table><script>window.onload=()=>window.print()<\/script></body></html>`);
+  w.document.close();
+}
 async function viewLaporan(){
-  $(VW).innerHTML='<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu">Memuat…</div></div>';
+  $(VW).innerHTML='<div class="card"><h3>📁 Log Laporan Produksi</h3><div class="mu">Memuat…</div></div>';
   let jp,mf,tr;
-  try{[jp,mf,tr]=await Promise.all([fetchAll("jadwal_produksi"),fetchAll("matris_factor"),fetchAll("detail_matris_transactional")])}
-  catch(e){$(VW).innerHTML=`<div class="card" style="color:var(--er)">${esc(e.message||e)}</div>`;return}
+  try{[jp,mf,tr]=await Promise.all([fetchAll("jadwal_produksi"),fetchAll("matris_factor"),fetchAll("detail_matris_transactional")])}catch(e){return errBox(e)}
   const bad=["","None","NULL"],fin=new Set(jp.filter(j=>j.finish_time&&!bad.includes(String(j.finish_time).trim())).map(j=>String(j.id_jadwal)));
   const trBy={};tr.forEach(t=>(trBy[t.id_matris_factor]??=[]).push(t));
-  let raw=[],n=1;
+  let raw=[],gi=0;
   for(const m of mf){
-    if(!fin.has(String(m.id_jadwal)))continue;
+    if(!fin.has(String(m.id_jadwal)))continue;gi++;
     const ops=[m.operator_1,m.operator_2].filter(v=>v&&!["","None","NULL"].includes(String(v).trim())).map(v=>String(v).trim()),
       rt=Math.trunc(+m.actual_runtime)||0,it=Math.trunc(+m.actual_idle)||0,tp=Math.trunc(+m.actual_tool_prep)||0,
-      base={id_jadwal:String(m.id_jadwal),timestamp:m.finish_time||"-",operator:ops.length?ops.join(", "):"Kosong",kode_matris:String(m.id_matris||"-").trim(),
+      base={grp:gi,id_jadwal:String(m.id_jadwal),timestamp:m.finish_time||"-",operator:ops.length?ops.join(", "):"Kosong",kode_matris:String(m.id_matris||"-").trim(),
         persentase_standard:f1(m.persentase_standard)+"%",runtime:fmtW(rt),idle_time:fmtW(it),tool_prep_time:fmtW(tp),
         efisiensi:(rt>0?Math.round(Math.max(0,(1-it/rt)*100)):0)+"%",start_time:m.start_time||"-",finish_time:m.finish_time||"-"},
       its=trBy[m.id]||[];
-    if(!its.length)raw.push({...base,raw:n++,produk:"-",target_pcs:0,hasil_pcs:0,ng_pcs:0});
+    if(!its.length)raw.push({...base,produk:"-",target_pcs:0,hasil_pcs:0,ng_pcs:0});
     else its.forEach(t=>{const ng=Math.trunc(+t.not_good)||0,h=Math.trunc(+t.Qty_hasil)||0;
-      raw.push({...base,raw:n++,produk:t.nama_item||"-",target_pcs:Math.trunc(+t.Qty)||0,hasil_pcs:Math.max(0,h-ng),ng_pcs:ng})});
+      raw.push({...base,produk:t.nama_item||"-",target_pcs:Math.trunc(+t.Qty)||0,hasil_pcs:Math.max(0,h-ng),ng_pcs:ng})});
   }
-  raw.sort((a,b)=>String(b.timestamp==="-"?"0000":b.timestamp).localeCompare(String(a.timestamp==="-"?"0000":a.timestamp)));
-  const hidden=new Set(),COLS=[["no","No"],["id_jadwal","ID Jadwal"],["timestamp","Timestamp"],["operator","Operator"],["kode_matris","Matris"],["produk","Produk"],["target_pcs","Target (Pcs)"],["hasil_pcs","Hasil Good (Pcs)"],["ng_pcs","Not Good (Pcs)"],["persentase_standard","% Standard"],["runtime","Runtime"],["idle_time","Idle Time"],["tool_prep_time","Tool Prep"],["efisiensi","Efisiensi"],["start_time","Start Matris"],["finish_time","Finish Matris"]];
-  if(!fin.size){$(VW).innerHTML='<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu">Belum ada riwayat jadwal produksi yang telah diselesaikan (di-finish).</div></div>';return}
-  $(VW).innerHTML=`<div class="card"><h3>📁 Laporan Riwayat Produksi</h3><div class="mu" style="margin-bottom:10px">Rekap riwayat produksi (hanya produk Good) per item produk.</div>
-  <div class="tools"><b>📥 Ekspor CSV (bisa dibuka di Excel):</b> dari <input id="r_a" type="number" min="1" value="1" style="width:80px"> sampai <input id="r_b" type="number" min="1" style="width:80px"><button class="btn" id="r_x">📊 Export</button></div>
-  <div class="tools"><b>🗑️ Sembunyikan baris:</b> dari <input id="r_c" type="number" min="1" value="1" style="width:80px"> sampai <input id="r_d" type="number" min="1" style="width:80px"><button class="btn" id="r_h">Sembunyikan</button><button class="btn" id="r_r">🔄 Tampilkan semua</button><span id="msg"></span></div>
-  <div class="tools"><input id="r_s" placeholder="🔍 Cari Kode Matris" style="min-width:220px"><span class="mu" id="r_n"></span></div><div class="tw" id="r_t"></div></div>`;
-  let vis=[];
+  raw.sort((a,b)=>String(b.timestamp==="-"?"0000":b.timestamp).localeCompare(String(a.timestamp==="-"?"0000":a.timestamp))||b.grp-a.grp);
+  if(!raw.length){$(VW).innerHTML='<div class="card"><h3>📁 Log Laporan Produksi</h3><div class="mu">Belum ada riwayat jadwal produksi yang telah diselesaikan (di-finish).</div></div>';return}
+  const COLS=[["no","No"],["id_jadwal","ID Jadwal"],["timestamp","Timestamp"],["operator","Operator"],["kode_matris","Matris"],["produk","Produk"],["target_pcs","Target (Pcs)"],["hasil_pcs","Hasil Good (Pcs)"],["ng_pcs","Not Good (Pcs)"],["persentase_standard","% Standard"],["runtime","Runtime"],["idle_time","Idle Time"],["tool_prep_time","Tool Prep"],["efisiensi","Efisiensi"],["start_time","Start Matris"],["finish_time","Finish Matris"]];
+  $(VW).innerHTML=`<div class="card"><div class="tools"><h3 style="margin:0;flex:1;min-width:200px">📁 Log Laporan Produksi</h3><button class="btn" id="lx">⬇ Excel</button><button class="btn" id="lp">⬇ PDF</button></div>
+  <div class="tools"><label class="mu">Dari <input type="date" id="lf"></label><label class="mu">Sampai <input type="date" id="lto"></label><input id="lm" placeholder="🔍 Kode matris"><input id="lo" placeholder="🔍 Operator / produk"><button class="btn" id="lr">Reset</button><span class="mu" id="ln"></span></div>
+  <div class="mu" style="font-size:.8rem;margin-bottom:8px">Produk dalam satu matris dikelompokkan: warna selang-seling dan garis oranye di awal tiap matris.</div><div class="tw" id="ltb"></div></div>`;
+  const vis=()=>{const a=$("#lf").value,b=$("#lto").value,m=$("#lm").value.trim().toLowerCase(),o=$("#lo").value.trim().toLowerCase();
+    return raw.filter(r=>{const d=String(r.timestamp==="-"?"":r.timestamp).slice(0,10);return(!a||d>=a)&&(!b||d<=b)&&(!m||r.kode_matris.toLowerCase().includes(m))&&(!o||(r.operator+" "+r.produk).toLowerCase().includes(o))})};
   const draw=()=>{
-    vis=raw.filter(r=>!hidden.has(r.raw));vis.forEach((r,i)=>r.no=i+1);
-    $("#r_b").value=$("#r_b").value||vis.length;$("#r_d").value=$("#r_d").value||vis.length;
-    const k=$("#r_s").value.trim().toLowerCase(),sh=vis.filter(r=>r.kode_matris.toLowerCase().includes(k));
-    $("#r_n").textContent=sh.length+" dari "+vis.length+" baris";
-    $("#r_t").innerHTML=sh.length?`<table><thead><tr>${COLS.slice(0,14).map(c=>`<th>${esc(c[1])}</th>`).join("")}</tr></thead><tbody>${sh.map(r=>`<tr>${COLS.slice(0,14).map(c=>`<td>${esc(r[c[0]])}</td>`).join("")}</tr>`).join("")}</tbody></table>`:`<div class="mu" style="padding:12px">${vis.length?"Tidak ditemukan riwayat dengan Kode Matris tersebut.":"Tidak ada data yang ditampilkan"}</div>`;
+    const rows=vis();rows.forEach((r,i)=>r.no=i+1);$("#ln").textContent=rows.length+" baris";
+    let sh=0,pg=null;
+    $("#ltb").innerHTML=rows.length?`<table><thead><tr>${COLS.slice(0,14).map(c=>`<th>${esc(c[1])}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>{
+      const nw=r.grp!==pg;if(nw&&pg!==null)sh^=1;pg=r.grp;
+      return`<tr style="${nw?"border-top:2px solid var(--ac);":""}${sh?"background:rgba(249,115,22,.07);":""}">${COLS.slice(0,14).map(c=>`<td>${esc(r[c[0]])}</td>`).join("")}</tr>`}).join("")}</tbody></table>`:'<div class="mu" style="padding:12px">Tidak ada data sesuai filter.</div>';
   };
-  const rng=(a,b)=>{const x=+$(a).value,y=+$(b).value;if(!x||!y||x>y){msg("⚠️ Baris 'Dari' tidak boleh lebih besar",0);return null}return[x,y]};
-  $("#r_x").onclick=()=>{const g=rng("#r_a","#r_b");if(!g)return;const sl=vis.slice(g[0]-1,g[1]);
-    const csv="\ufeff"+[COLS.map(c=>c[1]),...sl.map(r=>COLS.map(c=>r[c[0]]))].map(a=>a.map(v=>`"${String(v??"").replace(/"/g,'""')}"`).join(",")).join("\r\n");
-    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));a.download=`laporan_riwayat_baris_${g[0]}_${g[1]}.csv`;a.click();msg("✔️ File diunduh")};
-  $("#r_h").onclick=()=>{const g=rng("#r_c","#r_d");if(!g)return;vis.slice(g[0]-1,g[1]).forEach(r=>hidden.add(r.raw));$("#r_b").value=$("#r_d").value="";msg("✔️ Baris "+g[0]+" s/d "+g[1]+" disembunyikan");draw()};
-  $("#r_r").onclick=()=>{hidden.clear();$("#r_b").value=$("#r_d").value="";draw()};
-  $("#r_s").oninput=draw;draw();
+  ["lf","lto","lm","lo"].forEach(i=>$("#"+i).oninput=draw);
+  $("#lr").onclick=()=>{["lf","lto","lm","lo"].forEach(i=>$("#"+i).value="");draw()};
+  const per=()=>($("#lf").value||"awal")+" s/d "+($("#lto").value||"sekarang")+($("#lm").value?" · matris "+$("#lm").value:"");
+  $("#lx").onclick=()=>{const v=vis();if(!v.length)return alert("Tidak ada data");exportXlsx("log_laporan_"+today(),COLS.map(c=>c[1]),v.map((r,i)=>COLS.map(c=>c[0]==="no"?i+1:r[c[0]])))};
+  $("#lp").onclick=()=>{const v=vis();if(!v.length)return alert("Tidak ada data");exportPdf("Log Laporan Produksi",per(),COLS.slice(0,14).map(c=>c[1]),v.map((r,i)=>COLS.slice(0,14).map(c=>c[0]==="no"?i+1:r[c[0]])),v.map(r=>r.grp))};
+  draw();
 }
+async function viewLog15(){
+  $(VW).innerHTML='<div class="card"><h3>⏱️ Log Progress (15 menit)</h3><div class="mu">Memuat…</div></div>';
+  let lg;try{lg=await fetchAll("log_every_15m")}catch(e){return errBox(e)}
+  const raw=lg.map(l=>{
+    const jm=Math.trunc(+l.jumlah)||0,tg=Math.trunc(+l.target)||0,rt=+l.runtime||0,it=+l.idle_time||0;
+    const pg=l.progress!=null&&String(l.progress).trim()!==""&&!isNaN(+l.progress)?+l.progress:(tg>0?jm/tg*100:0);
+    return{id:String(l.id||""),tanggal:String(l.tanggal||"").slice(0,10),jam:String(l.jam_update||"-"),jadwal:String(l.id_jadwal||"-"),matris:String(l.id_matris||"-").trim(),jumlah:jm,target:tg,pg,rt,it,tp:+l.tool_prep_time||0,ef:rt>0?Math.max(0,Math.min(100,(1-it/rt)*100)):0};
+  }).sort((a,b)=>b.tanggal.localeCompare(a.tanggal)||b.jam.localeCompare(a.jam)||b.id.localeCompare(a.id));
+  $(VW).innerHTML=`<div class="card"><div class="tools"><h3 style="margin:0;flex:1;min-width:200px">⏱️ Log Progress Mesin (setiap 15 menit)</h3><button class="btn" id="px">⬇ Excel</button><button class="btn" id="pp">⬇ PDF</button></div>
+  <div class="tools"><label class="mu">Dari <input type="date" id="pf"></label><label class="mu">Sampai <input type="date" id="pt"></label><input id="pm" placeholder="🔍 Kode matris"><input id="pj" placeholder="🔍 ID jadwal"><button class="btn" id="pr">Reset</button><span class="mu" id="pn"></span></div>
+  <div class="grid" style="grid-template-columns:1fr 1fr;margin-bottom:12px"><div class="card"><div class="mu">AVG Idle Time</div><div style="font-size:1.6rem;font-weight:800" id="pi">-</div></div><div class="card"><div class="mu">AVG Efisiensi</div><div style="font-size:1.6rem;font-weight:800" id="pe">-</div></div></div>
+  <div class="tw" id="ptb"></div><div class="mu" id="pnote" style="margin-top:6px"></div></div>`;
+  const vis=()=>{const a=$("#pf").value,b=$("#pt").value,m=$("#pm").value.trim().toLowerCase(),j=$("#pj").value.trim().toLowerCase();
+    return raw.filter(r=>(!a||r.tanggal>=a)&&(!b||r.tanggal<=b)&&(!m||r.matris.toLowerCase().includes(m))&&(!j||r.jadwal.toLowerCase().includes(j)))};
+  const col=(v,a,b)=>v>=a?"var(--ok)":v>=b?"var(--ye)":"var(--er)";
+  const LIM=500;
+  const draw=()=>{
+    const v=vis();$("#pn").textContent=v.length+" baris";
+    $("#pi").textContent=v.length?f1(v.reduce((s,r)=>s+r.it,0)/v.length/60)+" menit":"-";
+    $("#pe").textContent=v.length?Math.round(v.reduce((s,r)=>s+r.ef,0)/v.length)+"%":"-";
+    $("#ptb").innerHTML=v.length?`<table><thead><tr><th>No</th><th>Tanggal</th><th>Jam</th><th>ID Jadwal</th><th>Matris</th><th>Jumlah (plong)</th><th>Target</th><th>Progress</th><th>Runtime</th><th>Idle</th><th>Tool Prep</th><th>Efisiensi</th></tr></thead><tbody>${v.slice(0,LIM).map((r,i)=>{const c=col(r.pg,100,60),e=col(r.ef,85,60);
+      return`<tr><td>${i+1}</td><td>${esc(r.tanggal)}</td><td>${esc(r.jam)}</td><td>${esc(r.jadwal)}</td><td><b>${esc(r.matris)}</b></td><td>${r.jumlah.toLocaleString("id-ID")}</td><td>${r.target?r.target.toLocaleString("id-ID"):"-"}</td><td><div style="display:flex;align-items:center;gap:6px;min-width:120px"><div style="flex:1;height:6px;background:var(--bd);border-radius:3px;overflow:hidden"><div style="height:100%;width:${Math.min(100,r.pg)}%;background:${c}"></div></div><b style="color:${c}">${f1(r.pg)}%</b></div></td><td>${fmtW(r.rt)}</td><td>${fmtW(r.it)}</td><td>${fmtW(r.tp)}</td><td><b style="color:${e}">${Math.round(r.ef)}%</b></td></tr>`}).join("")}</tbody></table>`:'<div class="mu" style="padding:12px">Tidak ada data sesuai filter.</div>';
+    $("#pnote").textContent=v.length>LIM?`Menampilkan ${LIM} baris terbaru dari ${v.length}. Gunakan filter atau Export untuk seluruh data.`:"";
+  };
+  ["pf","pt","pm","pj"].forEach(i=>$("#"+i).oninput=draw);
+  $("#pr").onclick=()=>{["pf","pt","pm","pj"].forEach(i=>$("#"+i).value="");draw()};
+  const H=["No","Tanggal","Jam","ID Jadwal","Matris","Jumlah (plong)","Target","Progress (%)","Runtime","Idle","Tool Prep","Efisiensi (%)"];
+  const per=()=>($("#pf").value||"awal")+" s/d "+($("#pt").value||"sekarang")+($("#pm").value?" · matris "+$("#pm").value:"");
+  $("#px").onclick=()=>{const v=vis();if(!v.length)return alert("Tidak ada data");exportXlsx("log_progress_"+today(),H,v.map((r,i)=>[i+1,r.tanggal,r.jam,r.jadwal,r.matris,r.jumlah,r.target,+r.pg.toFixed(1),fmtW(r.rt),fmtW(r.it),fmtW(r.tp),Math.round(r.ef)]))};
+  $("#pp").onclick=()=>{const v=vis();if(!v.length)return alert("Tidak ada data");exportPdf("Log Progress Mesin (15 menit)",per(),H,v.map((r,i)=>[i+1,r.tanggal,r.jam,r.jadwal,r.matris,r.jumlah,r.target,f1(r.pg)+"%",fmtW(r.rt),fmtW(r.it),fmtW(r.tp),Math.round(r.ef)+"%"]))};
+  draw();
+}
+
 // ===== GRAFIK =====
 const BLN=["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"],HARI=["Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
 const ymd=d=>d.toLocaleDateString("sv"),pad=n=>String(n).padStart(2,"0"),wkOf=d=>d<=7?0:d<=14?1:d<=21?2:3;
@@ -717,7 +763,6 @@ function subTabs(host,tabs){
   run(0);
 }
 const viewAnalytics=()=>subTabs("#view",[["📉 Total Punch",viewPunch],["👷 Man Power",viewMP],["🚧 Analisis Problem",viewPause],["⏱️ Runtime",viewRuntime],["📈 Produksi",viewProduksi]]);
-function viewLog15(){$(VW).innerHTML='<div class="card"><h3>⏱️ Log Progress (15 menit)</h3><div id="lgp"></div></div>';tbl($("#lgp"),"log_every_15m","id",200)}
 const viewDataLog=()=>subTabs("#view",[["📁 Log Laporan",viewLaporan],["⏱️ Log Progress",viewLog15]]);
 const viewOperator=()=>subTabs("#view",[["👷 Operator",opTab],["🔑 Kartu Backup",viewKartu]]);
 async function opTab(){
