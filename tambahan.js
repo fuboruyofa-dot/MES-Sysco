@@ -13,11 +13,15 @@ mc.on("message",(t,m)=>{
   if(LV&&LV.m===n.m&&n.rt>LV.rt)ST.state=n.tp>LV.tp?"TOOL":n.it>LV.it?"IDLE":"RUN";
   LV=n;renderLive();if(!tlT)tlT=setTimeout(()=>{tlT=0;tlDraw()},2000);
 });
-const stateNow=()=>S.status!=="ON"?{t:"OFF",c:"var(--er)"}:S.paused?{t:"PAUSE",c:C.pause}
-  :fresh()&&ST.state==="IDLE"?{t:"IDLE",c:"var(--ye)"}:fresh()&&ST.state==="TOOL"?{t:"TOOL PREP",c:C.tool}:{t:"ON",c:"var(--ok)"};
+const ST_C={ON:["var(--ok)","rgba(34,197,94,.12)"],IDLE:["var(--ye)","rgba(234,179,8,.18)"],"TOOL PREP":[C.tool,"rgba(59,130,246,.12)"],PAUSE:[C.pause,"rgba(249,115,22,.14)"],OFF:["var(--er)","rgba(239,68,68,.10)"]};
+const stateNow=()=>{
+  const t=S.status!=="ON"?"OFF":S.paused?"PAUSE":fresh()&&ST.state==="IDLE"?"IDLE":fresh()&&ST.state==="TOOL"?"TOOL PREP":"ON";
+  return{t,c:ST_C[t][0],bg:ST_C[t][1]};
+};
 const baseLive=renderLive;
 renderLive=()=>{baseLive();const b=document.querySelector("#live .big");if(!b)return;
-  const s=stateNow();b.textContent=s.t;b.style.color=s.c;b.style.fontSize=s.t.length>4?"clamp(2.4rem,5.5vw,4rem)":""};
+  const s=stateNow(),k=b.closest(".card");b.textContent=s.t;b.style.color=s.c;
+  if(k){k.style.transition="background .4s,border-color .4s";k.style.background=s.bg;k.style.borderColor=s.c;k.style.borderWidth="2px"}};
 
 // ---------- timeline sesi aktif ----------
 const ldt=(t,j)=>tparse(String(t).slice(0,10)+" "+(j||"00:00:00"));
@@ -94,6 +98,26 @@ window.viewLogMatris=async()=>{
   draw();
 };
 
+window.viewLogPause=async()=>{
+  $(VW).innerHTML='<div class="card">Memuat…</div>';
+  let pr;try{pr=await fetchAll("pause_reason")}catch(e){return errBox(e)}
+  const dt=v=>v?String(v).replace("T"," ").slice(0,19):"-";
+  const raw=[...pr].sort((a,b)=>String(b.start||"0").localeCompare(String(a.start||"0"))).map(p=>{
+    const a=tparse(p.start),e=tparse(p.end),sec=+p.total_time>0?+p.total_time:(a&&e?Math.round((e-a)/1000):0);
+    return{j:String(p.id_jadwal||"-"),m:String(p.id_matris||"-"),r:p.alasan_pause||"-",k:p.keterangan||"-",a:dt(p.start),b:p.end?dt(p.end):"Berjalan",sec,d:p.end?fmtW(sec):"Berjalan"}});
+  $(VW).innerHTML=`<div class="card"><div class="tools"><h3 style="margin:0;flex:1;min-width:200px">⏸️ Log Pause</h3><button class="btn" id="zx">⬇ Excel</button><button class="btn" id="zp">⬇ PDF</button></div>
+  <div class="tools"><label class="mu">Dari <input type="date" id="zf"></label><label class="mu">Sampai <input type="date" id="zt"></label><input id="zm" placeholder="🔍 Matris / alasan / keterangan"><button class="btn" id="zr">Reset</button><span class="mu" id="zn"></span></div><div class="tw" id="zb"></div></div>`;
+  const vis=()=>{const a=$("#zf").value,b=$("#zt").value,k=$("#zm").value.trim().toLowerCase();
+    return raw.filter(r=>{const d=r.a.slice(0,10);return(!a||d>=a)&&(!b||d<=b)&&(!k||(r.m+" "+r.r+" "+r.k).toLowerCase().includes(k))})};
+  const draw=()=>{const v=vis(),tot=v.reduce((s,r)=>s+r.sec,0);$("#zn").textContent=v.length+" pause · total "+fmtW(tot);
+    $("#zb").innerHTML=v.length?`<table><thead><tr><th>No</th><th>ID Jadwal</th><th>Matris</th><th>Alasan</th><th>Keterangan</th><th>Mulai</th><th>Selesai</th><th>Durasi</th></tr></thead><tbody>${v.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.j)}</td><td><b>${esc(r.m)}</b></td><td>${esc(r.r)}</td><td style="white-space:normal;min-width:180px">${esc(r.k)}</td><td>${esc(r.a)}</td><td>${r.b==="Berjalan"?'<span style="color:var(--wa)">Berjalan</span>':esc(r.b)}</td><td>${esc(r.d)}</td></tr>`).join("")}</tbody></table>`:'<div class="mu" style="padding:12px">Tidak ada data sesuai filter.</div>'};
+  ["zf","zt","zm"].forEach(i=>$("#"+i).oninput=draw);$("#zr").onclick=()=>{["zf","zt","zm"].forEach(i=>$("#"+i).value="");draw()};
+  const H=["No","ID Jadwal","Matris","Alasan","Keterangan","Mulai","Selesai","Durasi"],rows=()=>vis().map((r,i)=>[i+1,r.j,r.m,r.r,r.k,r.a,r.b,r.d]);
+  $("#zx").onclick=()=>{if(!vis().length)return alert("Tidak ada data");exportXlsx("log_pause_"+today(),H,rows())};
+  $("#zp").onclick=()=>{if(!vis().length)return alert("Tidak ada data");exportPdf("Log Pause",($("#zf").value||"awal")+" s/d "+($("#zt").value||"sekarang"),H,rows())};
+  draw();
+};
+
 // ---------- Analytics: satu halaman penuh dengan filter bersama ----------
 window.anaPage=async()=>{
   $("#view").innerHTML='<div class="card">Memuat data analytics…</div>';
@@ -142,7 +166,7 @@ go=id=>{
   if(id!=="ana"&&id!=="dlog")return prevGo(id);
   VW="#view";timers.forEach(clearInterval);timers=[];$(VW).onclick=null;
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.id===id));
-  if(id==="ana")anaPage();else subTabs("#view",[["📁 Log Laporan",viewLaporan],["⏱️ Log Progress",viewLog15],["🕒 Log Perbaikan Matris",viewLogMatris]]);
+  if(id==="ana")anaPage();else subTabs("#view",[["📁 Log Laporan",viewLaporan],["⏱️ Log Progress",viewLog15],["🕒 Log Perbaikan Matris",viewLogMatris],["⏸️ Log Pause",viewLogPause]]);
 };
 
 // ---------- Laman operator: huruf besar + runtime / idle / tool prep ----------
@@ -150,6 +174,7 @@ document.head.insertAdjacentHTML("beforeend",`<style>
 #op_body .card{padding:28px}#op_body .card h3{font-size:2.2rem;margin-bottom:16px}#op_body p{font-size:1.9rem;line-height:1.4}
 #op_body .btn,#op_body select,#op_body input{font-size:1.6rem;min-height:76px;padding:12px 26px;border-radius:12px}
 #op_body .btn[data-op]{font-size:1.8rem}#op_body .tools{gap:16px;margin-bottom:16px}#op_body .mu{font-size:1.3rem}
+#ml .tw{max-height:calc(100vh - 200px)}
 #op_stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
 #op_stats .k{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;text-align:center}
 #op_stats .k b{display:block;font-size:2.6rem;line-height:1.15}#op_stats .k span{color:var(--mu);font-size:1.15rem}
