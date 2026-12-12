@@ -92,7 +92,78 @@ patch("viewDash",[
   ['<div id="rt" class="mu">Memuat…</div></div>','<div id="rt" class="mu">Memuat…</div><div style="border-top:1px solid var(--bd);margin-top:10px;padding-top:8px"><div class="mu" style="font-size:.8rem;margin-bottom:4px">📈 Timeline Sesi Aktif</div><div id="tl" class="mu">Memuat…</div></div></div>'],
   ['tbl($("#lg"),"log_every_15m","id",15);',''],
   ['renderLive();pollLive();pollRuntime();pollTarget();','renderLive();pollLive();pollRuntime();pollTarget();tlStart();']]);
-patch("viewJadwal",[['M.push({id:b.dataset.pick','M.unshift({id:b.dataset.pick']]);
+// ---------- Penjadwalan: indikator status target + tombol pindah ke hari ini ----------
+// hijau  = target semua produk tercapai dan matris sudah selesai (direkap / hari di-finish)
+// kuning = sudah dikerjakan tetapi belum mencapai target (atau tercapai tetapi belum direkap)
+// merah  = belum dikerjakan sama sekali
+const ada=v=>v&&!["","None","NULL","-"].includes(String(v).trim());
+const goodOf=t=>Math.max(0,(+t.Qty_hasil||0)-(+t.not_good||0));
+window.jadwalStatus=(m,tr,j)=>{
+  const jalan=(+m.actual_punch||0)>0||ada(m.start_time)||ada(m.finish_time)||tr.some(t=>(+t.Qty_hasil||0)>0||(+t.not_good||0)>0);
+  const capai=tr.length>0&&tr.every(t=>goodOf(t)>=(+t.Qty||0));
+  const selesai=ada(m.finish_time)||ada(j.finish_time);
+  const hariIni=String(j.tanggal_eksekusi||"").slice(0,10)===today();
+  if(!jalan)return{k:"er",t:"Belum dikerjakan",mv:!hariIni&&tr.length>0};
+  if(capai&&selesai)return{k:"ok",t:"Target tercapai dan sudah selesai",mv:false};
+  if(capai)return{k:"ye",t:"Target tercapai, belum direkap",mv:false};
+  return{k:"ye",t:"Sudah dikerjakan, belum mencapai target",mv:!hariIni&&tr.length>0};
+};
+window.jadwalInd=(m,tr,j)=>{
+  const s=window.jadwalStatus(m,tr,j),c={ok:"var(--ok)",ye:"var(--ye)",er:"var(--er)"}[s.k];
+  return`<span title="${esc(s.t)}" style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${c};margin-left:8px;vertical-align:middle"></span>`+
+    (s.mv?` <button class="btn" data-mv="${esc(m.id)}" title="Pindahkan ke jadwal hari ini" style="padding:1px 8px;font-size:.72rem;margin-left:6px">↪ Hari ini</button>`:"");
+};
+// Merah  : seluruh matris (beserta produknya) dipindah ke jadwal hari ini.
+// Kuning : sisa target tiap produk dibuat sebagai matris baru di jadwal hari ini; target di jadwal lama
+//          disesuaikan menjadi jumlah yang sudah dikerjakan (riwayat produksi tidak berubah).
+window.moveToday=async mfid=>{
+  const hari=today();
+  const mf=(await q(sb.from("matris_factor").select("*").eq("id",mfid)))[0];
+  if(!mf)throw Error("Data matris tidak ditemukan");
+  const jd=(await q(sb.from("jadwal_produksi").select("*").eq("id_jadwal",mf.id_jadwal)))[0]||{};
+  const tgl=String(jd.tanggal_eksekusi||"").slice(0,10);
+  if(tgl===hari)throw Error("Matris ini sudah berada di jadwal hari ini");
+  const tr=await q(sb.from("detail_matris_transactional").select("*").eq("id_matris_factor",mf.id));
+  const st=window.jadwalStatus(mf,tr,jd);
+  if(!st.mv)throw Error("Matris ini tidak perlu dipindahkan");
+  const tj=(await q(sb.from("jadwal_produksi").select("*").eq("tanggal_eksekusi",hari)))[0];
+  if(tj&&(await q(sb.from("matris_factor").select("id").eq("id_jadwal",tj.id_jadwal).eq("id_matris",mf.id_matris))).length)
+    throw Error("Matris "+mf.id_matris+" sudah ada di jadwal hari ini");
+  const sisa=tr.map(t=>({t,rem:Math.max(0,(+t.Qty||0)-goodOf(t))})).filter(x=>x.rem>0);
+  if(!sisa.length)throw Error("Tidak ada sisa target yang perlu dipindahkan");
+  const daftar=sisa.map(x=>x.t.nama_item+" ("+x.rem+" pcs)").join("\n");
+  const merah=st.k==="er";
+  if(!confirm(merah?"Pindahkan "+mf.id_matris+" dari jadwal "+tgl+" ke jadwal hari ini ("+hari+")?\n\n"+daftar
+    :"Pindahkan SISA target "+mf.id_matris+" ke jadwal hari ini ("+hari+")?\n\n"+daftar+"\n\nTarget di jadwal "+tgl+" akan disesuaikan menjadi jumlah yang sudah dikerjakan."))return;
+  let jid=tj?.id_jadwal;
+  if(!jid){const jp=await q(sb.from("jadwal_produksi").insert({tanggal_eksekusi:hari}).select("id_jadwal"));jid=jp[0]?.id_jadwal;if(!jid)throw Error("Gagal membuat jadwal hari ini")}
+  if(merah){await q(sb.from("matris_factor").update({id_jadwal:jid}).eq("id",mf.id));return}
+  // kuning: bagi target
+  const dm=await q(sb.from("detail_matris").select("nama_item,qty_per_cetakan").eq("id_matris",mf.id_matris));
+  const layer=+mf.jumlah_layer||1,qc=n=>+dm.find(d=>d.nama_item===n)?.qty_per_cetakan||1;
+  const plong=a=>Math.max(0,...a.map(([n,v])=>Math.ceil(v/(qc(n)*layer))));
+  const nf=(await q(sb.from("matris_factor").insert({id_jadwal:jid,id_matris:mf.id_matris,jumlah_layer:mf.jumlah_layer,target_punch:plong(sisa.map(x=>[x.t.nama_item,x.rem])),operator_1:null,operator_2:null}).select("id")))[0];
+  try{
+    await q(sb.from("detail_matris_transactional").insert(sisa.map(x=>({id_matris_factor:nf.id,nama_item:x.t.nama_item,Qty:x.rem,status:"Plan",last_punch_reference:0}))));
+  }catch(e){await q(sb.from("matris_factor").delete().eq("id",nf.id));throw e}
+  const tetap=[];
+  for(const x of sisa){
+    const t=x.t,kosong=(+t.Qty_hasil||0)===0&&(+t.not_good||0)===0;
+    if(kosong)await q(sb.from("detail_matris_transactional").delete().eq("id",t.id));
+    else{const g=goodOf(t);await q(sb.from("detail_matris_transactional").update({Qty:g}).eq("id",t.id));tetap.push([t.nama_item,g])}
+  }
+  for(const t of tr)if(!sisa.some(x=>x.t.id===t.id))tetap.push([t.nama_item,+t.Qty||0]);
+  const tp=plong(tetap);
+  if(tp>0)await q(sb.from("matris_factor").update({target_punch:tp}).eq("id",mf.id));
+};
+const dotL=c=>'<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:'+c+';margin-right:5px;vertical-align:middle"></span>';
+patch("viewJadwal",[
+  ['M.push({id:b.dataset.pick','M.unshift({id:b.dataset.pick'],
+  ['start_time,actual_punch"','start_time,actual_punch,finish_time"'],
+  ['"id_matris_factor,nama_item,Qty")','"id_matris_factor,nama_item,Qty,Qty_hasil,not_good")'],
+  ['${esc(m.target_punch)}</td>','${esc(m.target_punch)}${jadwalInd(m,trBy[m.id]||[],j)}</td>'],
+  ['<div id="jl" class="mu">Memuat…</div>','<div class="mu" style="font-size:.8rem;margin:0 0 8px;display:flex;gap:16px;flex-wrap:wrap"><span>'+dotL("var(--ok)")+'Target tercapai dan selesai</span><span>'+dotL("var(--ye)")+'Sudah dikerjakan, belum mencapai target</span><span>'+dotL("var(--er)")+'Belum dikerjakan</span></div><div id="jl" class="mu">Memuat…</div>'],
+  ['if(b.dataset.e)openJ(b.dataset.e);','if(b.dataset.mv){moveToday(b.dataset.mv).then(loadJ).catch(e=>alert("Gagal memindahkan: "+(e.message||e)))}else if(b.dataset.e)openJ(b.dataset.e);']]);
 patch("viewMatris",[['<div class="card" style="margin-top:16px"><h3>🕒 Log Perbaikan Matris</h3><div id="mg"></div></div>','<div id="mg" hidden></div>']]);
 
 // ---------- Data Log: + Log Perbaikan Matris ----------
