@@ -9,6 +9,11 @@ const sesi=v=>up("sesi_aktif",v,"id",1);
 const count=()=>Math.trunc(S.cycle||S.dbCycle)||0;
 const tp=v=>{if(v!==undefined)localStorage.setItem("opTP",X.mf.id+"|"+v);const[a,b]=(localStorage.getItem("opTP")||"").split("|");return a===X.mf?.id?b:"PENDING"};
 
+// nilai waktu terbaru dari mesin (MQTT). Dipakai rekap saat Ganti Matris, karena tidak ada LOGOUT yang memaksa mesin menyimpan angka akhir.
+let LW=null;const WT="mesin/produksi/waktu";
+mc.subscribe(WT);mc.on("connect",()=>mc.subscribe(WT));
+mc.on("message",(t,m)=>{if(t!==WT)return;const a=m.toString().split(",");LW={rt:+a[1]||0,it:+a[2]||0,tp:+a[3]||0,m:(a[4]||"").trim(),at:Date.now()}});
+
 async function load(){
   const sa=(await q(sb.from("sesi_aktif").select("*").eq("id",1)))[0]||{};
   const raw=String(sa.uid_kartu||""),uid=raw.replace(" [PAUSE]","").trim();
@@ -29,18 +34,22 @@ async function closePause(){
   for(const p of await q(sb.from("pause_reason").select("*").eq("id_jadwal",X.j.id_jadwal).is("end",null)))
     await up("pause_reason",{end:now(),total_time:Math.max(0,Math.round((Date.now()-new Date(p.start.replace(" ","T")))/1000))},"id",p.id);
 }
-// rekap matris aktif: dipakai Ganti Matris dan Finish
-async function recap(cmd){
+// rekap matris aktif: dipakai Ganti Matris, Ganti Operator, dan Finish
+//  cmd  = perintah ke mesin (LOGOUT / FINISH). Kosong = tidak kirim perintah ke mesin.
+//  keep = true -> sesi operator dibiarkan (dipakai Ganti Matris, operator tidak logout)
+async function recap(cmd,keep){
   if(!mc.connected)throw Error("MQTT terputus, rekap dibatalkan");
   const punch=count(),mat=X.mf.id_matris,jid=X.j.id_jadwal;
   await bank();await closePause();await pollTarget();
   const std=T.std||0,before=now();
-  send(cmd);await wait(5000);await load();
+  if(cmd){send(cmd);await wait(5000)}
+  await load();
+  const w=LW&&LW.m===mat&&Date.now()-LW.at<15000?LW:null;
   const l=(await q(sb.from("log_every_15m").select("*").eq("id_jadwal",jid).eq("id_matris",mat).order("tanggal",{ascending:false}).order("jam_update",{ascending:false}).limit(1)))[0]||{};
   const mf=(await q(sb.from("matris_factor").select("*").eq("id_jadwal",jid).eq("id_matris",mat)))[0];
   const tr=await q(sb.from("detail_matris_transactional").select("*").eq("id_matris_factor",mf.id));
   const ng=tr.reduce((a,t)=>a+(+t.not_good||0),0),good=tr.reduce((a,t)=>a+Math.max(0,(+t.Qty_hasil||0)-(+t.not_good||0)),0);
-  const rt=Math.max(+l.runtime||0,+mf.actual_runtime||0),it=Math.max(+l.idle_time||0,+mf.actual_idle||0),pt=Math.max(+l.tool_prep_time||0,+mf.actual_tool_prep||0);
+  const rt=Math.max(+l.runtime||0,+mf.actual_runtime||0,w?w.rt:0),it=Math.max(+l.idle_time||0,+mf.actual_idle||0,w?w.it:0),pt=Math.max(+l.tool_prep_time||0,+mf.actual_tool_prep||0,w?w.tp:0);
   const mm=(await q(sb.from("master_matris").select("*").eq("id_matris",mat)))[0];
   const s30=mm?.id_standard?(await q(sb.from("master_standard").select("*").eq("id_standard",mm.id_standard)))[0]?.["standard/30min_"+(mf.operator_2?"2p":"1p")]||0:0;
   const c1=v=>+Math.max(0,Math.min(1,v||0)).toFixed(4);
@@ -55,8 +64,50 @@ async function recap(cmd){
     await q(sb.from("log_performa_operator").delete().eq("id_jadwal",jid).eq("matris",mat).eq("nama_operator",nm));
     await q(sb.from("log_performa_operator").insert({id_jadwal:jid,tanggal:today(),employee_id:e?.EmployeeID||null,nama_operator:nm,matris:mat,total_good:good,total_ng:ng,total_target:std,persentase_performa:+pc.toFixed(2),updated_at:now()}));
   }
-  await sesi({uid_kartu:"",matris_kerja:null,actual_operator:null});
+  if(!keep)await sesi({uid_kartu:"",matris_kerja:null,actual_operator:null});
   localStorage.removeItem("opTP");
+}
+// Ganti matris tanpa logout: rekap matris sekarang, lalu langsung pindah ke matris lain di jadwal hari ini.
+// Operator tetap login (uid_kartu tidak diubah), tidak perlu tap kartu lagi. Setelah pindah, mulai dari Tool preparation.
+async function switchMatris(id){
+  if(!X.mf||!X.in)throw Error("Tidak ada sesi operator aktif");
+  const to=X.mfs.find(m=>m.id_matris===id);
+  if(!to)throw Error("Matris tidak ada di jadwal hari ini");
+  if(to.id===X.mf.id)throw Error("Matris itu sedang berjalan");
+  if(!mc.connected)throw Error("MQTT terputus, ganti matris dibatalkan");
+  const uid=X.uid,wasPaused=X.paused,ops={operator_1:X.mf.operator_1,operator_2:X.mf.operator_2};
+  await recap(null,true);
+  // matris baru mewarisi operator sesi ini dan mulai dihitung dari sekarang
+  await up("matris_factor",{...ops,start_time:to.start_time||now()},"id",to.id);
+  if(X.j.finish_time)await up("jadwal_produksi",{finish_time:null},"id_jadwal",X.j.id_jadwal);
+  if(wasPaused)send("RESUME");
+  send("SET_COUNTER:"+(+to.actual_punch||0));
+  send(`SET_TIME:${+to.actual_runtime||0},${+to.actual_idle||0},${+to.actual_tool_prep||0},${+to.target_punch||0}`);
+  S.cycle=+to.actual_punch||0;localStorage.removeItem("opTP");
+  await sesi({uid_kartu:uid,matris_kerja:to.id_matris});
+}
+// pop up pilih matris terjadwal hari ini
+function openSwitch(){
+  const opts=X.mfs.filter(m=>m.id!==X.mf.id);
+  if(!opts.length)throw Error("Tidak ada matris lain di jadwal hari ini. Minta admin menambahkannya di menu Penjadwalan.");
+  document.getElementById("op_mo")?.remove();
+  const el=document.createElement("div");el.id="op_mo";el.className="mo on";
+  const bs="min-height:64px;font-size:1.4rem;font-weight:700;width:100%;margin-bottom:10px";
+  el.innerHTML=`<div class="md" style="max-width:560px"><h3 style="margin:0 0 6px;font-size:1.5rem">Ganti matris</h3>
+    <p class="mu" style="margin:0 0 14px">Matris <b>${esc(X.mf.id_matris)}</b> akan direkap. Operator tetap login, tidak perlu tap kartu lagi. Pilih matris berikutnya:</p>
+    ${opts.map(m=>`<button class="btn" style="${bs}" data-sw="${esc(m.id_matris)}">${esc(m.id_matris)}${m.finish_time?" (sudah direkap)":""}</button>`).join("")}
+    <div class="tools" style="margin:6px 0 0"><button class="btn" id="op_sw_x" style="min-height:52px;font-size:1.2rem">Batal</button><span id="op_sw_m"></span></div></div>`;
+  document.body.appendChild(el);
+  const lock=v=>el.querySelectorAll("button").forEach(x=>x.disabled=v);
+  el.onclick=async e=>{
+    if(e.target===el||e.target.id==="op_sw_x"){if(!busy)el.remove();return}
+    const b=e.target.closest("[data-sw]");if(!b||busy)return;
+    if(!confirm("Simpan rekap "+X.mf.id_matris+" dan ganti ke "+b.dataset.sw+"?"))return;
+    busy=true;lock(true);msg("Memproses…");
+    try{await load();await switchMatris(b.dataset.sw);el.remove();msg("Tersimpan")}
+    catch(err){const t=err.message||String(err);msg(t,0);const s=document.getElementById("op_sw_m");if(s)s.innerHTML=`<span style="color:var(--er)">${esc(t)}</span>`;lock(false)}
+    busy=false;key="";tick();
+  };
 }
 async function finishDay(){
   if(X.mf&&X.in)await recap("FINISH");else{send("FINISH");await sesi({uid_kartu:"",matris_kerja:null,actual_operator:null})}
@@ -81,7 +132,10 @@ const A={
     await sesi({uid_kartu:X.uid+" [PAUSE]"});
   },
   async resume(){send("RESUME");await bank();await closePause();await sesi({uid_kartu:X.uid})},
-  async change(){if(confirm("Simpan rekap dan ganti matris?"))await recap("LOGOUT")},
+  // Ganti matris: buka pop up, operator tidak logout
+  async change(){openSwitch()},
+  // Ganti operator: cara lama. Rekap, logout, lalu tap kartu dari awal dan pilih matris lagi
+  async operator(){if(confirm("Simpan rekap dan logout? Operator baru perlu tap kartu dari awal dan memilih matris lagi."))await recap("LOGOUT")},
   async finish(){if(confirm("Akhiri produksi hari ini?"))await finishDay()},
   async counter(){
     const v=$("#op_c").value;if(v===""||+v<0)throw Error("Isi angka counter");
@@ -106,10 +160,10 @@ function draw(){
   else if(!X.in)h=card("Tap kartu di mesin",`<p>Matris <b>${esc(X.mf.id_matris)}</b>, ${esc(X.sa.actual_operator)} operator. Tunggu 5 detik sebelum tap.</p>${b("cancel","Ganti pilihan")}`);
   else{
     const s=tp(),head=`<p><b>${esc(X.uid)}</b>, matris <b>${esc(X.mf.id_matris)}</b></p>`;
-    if(s!=="DONE")h=card("Tool preparation",head+`<div class="tools">${s==="PENDING"?b("tps","Start tool preparation",1):b("tpe","End tool preparation, mulai produksi",1)}${b("change","Ganti matris")}${b("finish","Finish hari ini")}</div>`);
+    if(s!=="DONE")h=card("Tool preparation",head+`<div class="tools">${s==="PENDING"?b("tps","Start tool preparation",1):b("tpe","End tool preparation, mulai produksi",1)}${b("change","Ganti matris")}${b("operator","Ganti operator")}${b("finish","Finish hari ini")}</div>`);
     else h=card(X.paused?'<span style="color:var(--wa)">Produksi di-pause</span>':"Produksi berjalan",head+`<div class="big" id="op_live" style="font-size:3.5rem;margin-bottom:12px"></div>
       <div class="tools">${X.paused?b("resume","Resume",1):`<select class="btn" id="op_r"><option value="">Alasan pause</option>${REASON.map(r=>`<option>${r}</option>`).join("")}</select><input id="op_k" placeholder="Keterangan tambahan" style="flex:1;min-width:180px">${b("pause","Pause",1)}`}</div>
-      <div class="tools">${b("change","Ganti matris / logout")}${b("finish","Finish hari ini")}<input type="number" min="0" id="op_c" placeholder="Counter benar" style="width:140px">${b("counter","Koreksi counter")}</div>`)
+      <div class="tools">${b("change","Ganti matris")}${b("operator","Ganti operator")}${b("finish","Finish hari ini")}<input type="number" min="0" id="op_c" placeholder="Counter benar" style="width:140px">${b("counter","Koreksi counter")}</div>`)
       +card("Not good dan hitungan per produk",X.tr.map(t=>`<div class="tools"><span style="flex:1;min-width:160px">${esc(t.nama_item)} <span class="mu">NG: ${+t.not_good||0}</span></span><input type="number" data-ng="${esc(t.id)}" placeholder="NG" style="width:90px">${b("ng","Tambah NG",0,t.id)}${b("toggle",t.status_counting==="OFF"?"Hitungan OFF":"Hitungan ON",t.status_counting!=="OFF",t.id)}</div>`).join(""))
       +card("Target",'<div id="tg_mon"></div><div id="tg_mp" hidden></div><div id="tg_ng" hidden></div>');
   }
@@ -126,7 +180,8 @@ async function tick(){
   }catch(e){msg(e.message||String(e),0)}
 }
 function view(){
-  key="";$("#view").innerHTML='<div id="msg" style="margin-bottom:8px"></div><div id="op_body" class="mu">Memuat…</div>';
+  key="";document.getElementById("op_mo")?.remove();
+  $("#view").innerHTML='<div id="msg" style="margin-bottom:8px"></div><div id="op_body" class="mu">Memuat…</div>';
   $("#view").onclick=async e=>{
     const el=e.target.closest("[data-op]");if(!el||busy)return;
     busy=true;el.disabled=true;msg("Memproses…");
@@ -139,6 +194,7 @@ MENU.push({id:"op",l:"🧑‍🔧 Operator"});
 $("#nav").insertAdjacentHTML("beforeend",'<button data-id="op">🧑‍🔧 Operator</button>');
 const base=go;
 go=id=>{
+  document.getElementById("op_mo")?.remove();
   if(id!=="op")return base(id);
   VW="#view";timers.forEach(clearInterval);timers=[];
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.id===id));view();
