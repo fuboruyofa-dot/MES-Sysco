@@ -1,6 +1,7 @@
 // Tambahan revisi: dimuat SETELAH operator.js  ->  <script src="tambahan.js"></script>
 (()=>{
 const WT="mesin/produksi/waktu",C={run:"#22C55E",idle:"#EAB308",tool:"#3B82F6",pause:"#F97316",off:"#D1D5DB"};
+const PX_MENIT=8; // skala timeline sesi aktif: 8 px per menit (480 px per jam). Ubah untuk lebih rapat / lebih lebar.
 let LV=null,ST={state:"RUN"},TL={rows:[],pz:[]},tlT=0;
 const fresh=()=>LV&&Date.now()-LV.at<10000;
 const hm=d=>d.toTimeString().slice(0,5);
@@ -39,6 +40,9 @@ async function tlLoad(){
 }
 window.tlStart=()=>{tlLoad();timers.push(setInterval(tlLoad,15000))};
 const lastTot=()=>{const r=TL.rows[TL.rows.length-1];return fresh()&&(!TL.mat||LV.m===TL.mat)?LV:r||null};
+
+// Skala waktu tetap (PX_MENIT): data baru memanjangkan bar ke KANAN, segmen lama tidak menyempit.
+// Bar kecil (22px), area bar bisa digeser ke samping dan otomatis mengikuti data terbaru.
 function tlDraw(){
   const el=document.getElementById("tl");if(!el)return;
   const rows=[...TL.rows];if(fresh()&&(!TL.mat||LV.m===TL.mat))rows.push({t:new Date(),rt:LV.rt,it:LV.it,tp:LV.tp});
@@ -50,19 +54,30 @@ function tlDraw(){
     p=r;
   }
   if(!seg.length){el.innerHTML='<div class="mu">Menunggu data runtime pertama…</div>';return}
-  const x0=+seg[0].a,x1=+seg[seg.length-1].b,W=1000,X=t=>(t-x0)/(x1-x0||1)*W;
+
+  const PAD=14,H=44,BY=2,BH=16,ZY=21,ZH=4;
+  const x0=+seg[0].a,x1=+seg[seg.length-1].b,pxs=PX_MENIT/60000;
+  const X=t=>PAD+(t-x0)*pxs,W=Math.ceil(X(x1))+PAD;
   let s="";
   for(const g of seg){
     const dt=(g.b-g.a)/1000,tool=Math.min(g.tp,dt),idle=Math.min(g.it,dt-tool),run=Math.max(0,Math.min(g.rt,dt)-tool-idle),off=Math.max(0,dt-tool-idle-run);
-    let x=X(+g.a);for(const[v,c]of[[run,C.run],[idle,C.idle],[tool,C.tool],[off,C.off]]){const w=v/dt*(X(+g.b)-X(+g.a));if(w>0)s+=`<rect x="${x}" y="8" width="${w}" height="52" fill="${c}"/>`;x+=w}
+    let x=X(+g.a);const lebar=X(+g.b)-X(+g.a);
+    for(const[v,c]of[[run,C.run],[idle,C.idle],[tool,C.tool],[off,C.off]]){const w=v/dt*lebar;if(w>0)s+=`<rect x="${x.toFixed(2)}" y="${BY}" width="${w.toFixed(2)}" height="${BH}" fill="${c}"/>`;x+=w}
   }
-  for(const z of TL.pz){const a=Math.max(+z.a,x0),b=Math.min(+z.b,x1);if(b>a)s+=`<rect x="${X(a)}" y="66" width="${Math.max(2,X(b)-X(a))}" height="14" fill="${C.pause}"/>`}
-  for(let t=Math.ceil(x0/18e5)*18e5;t<=x1;t+=18e5)s+=`<line x1="${X(t)}" x2="${X(t)}" y1="60" y2="86" stroke="#9CA3AF"/><text x="${X(t)}" y="100" font-size="12" text-anchor="middle" fill="var(--mu)">${hm(new Date(t))}</text>`;
+  for(const z of TL.pz){const a=Math.max(+z.a,x0),b=Math.min(+z.b,x1);if(b>a)s+=`<rect x="${X(a)}" y="${ZY}" width="${Math.max(2,X(b)-X(a))}" height="${ZH}" rx="2" fill="${C.pause}"/>`}
+  const stp=(x1-x0)<36e5?3e5:18e5; // label tiap 5 menit jika data < 1 jam, selain itu tiap 30 menit
+  for(let t=Math.ceil(x0/stp)*stp;t<=x1;t+=stp)s+=`<line x1="${X(t)}" x2="${X(t)}" y1="${BY+BH}" y2="${ZY+ZH+4}" stroke="#9CA3AF"/><text x="${X(t)}" y="${H-4}" font-size="10" text-anchor="middle" fill="var(--mu)">${hm(new Date(t))}</text>`;
+
   const L=lastTot(),ef=L&&L.rt>0?Math.max(0,Math.min(100,(1-L.it/L.rt)*100)):0,ec=ef>=85?"var(--ok)":ef>=60?"var(--ye)":"var(--er)";
-  const lg=([c,n])=>`<span><span style="display:inline-block;width:12px;height:12px;background:${c};border-radius:2px;margin-right:4px"></span>${n}</span>`;
-  el.innerHTML=`<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:300px"><svg viewBox="0 0 ${W} 108" style="width:100%">${s}</svg></div>
-    <div style="text-align:center;min-width:150px"><div class="mu">Efisiensi</div><div style="font-size:2.8rem;font-weight:800;color:${ec}">${Math.round(ef)}%</div><div class="mu" style="font-size:.8rem">Run ${fmtW(L?L.rt-L.it-L.tp:0)}<br>Idle ${fmtW(L?L.it:0)} · Tool ${fmtW(L?L.tp:0)}</div></div></div>
-    <div class="mu" style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px">${[[C.run,"Runtime"],[C.idle,"Idle"],[C.tool,"Tool prep"],[C.pause,"Pause"],[C.off,"Tidak berjalan"]].map(lg).join("")}<span>Matris ${esc(TL.mat||"-")} · ${hm(new Date(x0))}–${hm(new Date(x1))}</span></div>`;
+  const lg=([c,n])=>`<span><span style="display:inline-block;width:10px;height:10px;background:${c};border-radius:2px;margin-right:4px"></span>${n}</span>`;
+
+  // simpan posisi scroll sebelum digambar ulang
+  const lama=el.querySelector(".tl-sc"),diUjung=!lama||lama.scrollLeft+lama.clientWidth>=lama.scrollWidth-24,posisi=lama?lama.scrollLeft:0;
+  el.innerHTML=`<div style="display:flex;gap:14px;align-items:center">
+      <div class="tl-sc" style="flex:1;min-width:0;overflow-x:auto;overflow-y:hidden"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block">${s}</svg></div>
+      <div style="text-align:center;min-width:70px;flex-shrink:0"><div class="mu" style="font-size:.65rem">Efisiensi</div><div style="font-size:1.1rem;font-weight:800;line-height:1.1;color:${ec}">${Math.round(ef)}%</div></div></div>
+    <div class="mu" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px;font-size:.75rem">${[[C.run,"Runtime"],[C.idle,"Idle"],[C.tool,"Tool prep"],[C.pause,"Pause"],[C.off,"Tidak berjalan"]].map(lg).join("")}<span>Matris ${esc(TL.mat||"-")} · ${hm(new Date(x0))}–${hm(new Date(x1))}</span></div>`;
+  const sc=el.querySelector(".tl-sc");sc.scrollLeft=diUjung?sc.scrollWidth:posisi;
 }
 window.tlDraw=tlDraw;
 
@@ -73,7 +88,8 @@ const patch=(name,pairs)=>{
   (0,eval)(name+"="+src);
 };
 patch("viewDash",[
-  ['<div class="card" style="margin-top:16px"><h3>Log Progress Terakhir (15 menit)</h3><div id="lg"></div></div>','<div class="card" style="margin-top:16px"><h3>📈 Timeline Sesi Aktif</h3><div id="tl" class="mu">Memuat…</div></div>'],
+  ['<div class="card" style="margin-top:16px"><h3>Log Progress Terakhir (15 menit)</h3><div id="lg"></div></div>',''],
+  ['<div id="rt" class="mu">Memuat…</div></div>','<div id="rt" class="mu">Memuat…</div><div style="border-top:1px solid var(--bd);margin-top:10px;padding-top:8px"><div class="mu" style="font-size:.8rem;margin-bottom:4px">📈 Timeline Sesi Aktif</div><div id="tl" class="mu">Memuat…</div></div></div>'],
   ['tbl($("#lg"),"log_every_15m","id",15);',''],
   ['renderLive();pollLive();pollRuntime();pollTarget();','renderLive();pollLive();pollRuntime();pollTarget();tlStart();']]);
 patch("viewJadwal",[['M.push({id:b.dataset.pick','M.unshift({id:b.dataset.pick']]);
