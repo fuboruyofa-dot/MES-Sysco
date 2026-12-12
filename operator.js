@@ -113,6 +113,20 @@ async function finishDay(){
   if(X.mf&&X.in)await recap("FINISH");else{send("FINISH");await sesi({uid_kartu:"",matris_kerja:null,actual_operator:null})}
   await up("jadwal_produksi",{finish_time:now()},"id_jadwal",X.j.id_jadwal);
 }
+
+// ---- Not good + hitungan per produk: satu dropdown produk, sebaris dengan Koreksi counter ----
+let sel="";
+const cur=()=>X.tr.find(t=>String(t.id)===sel)||X.tr[0];
+const optLbl=t=>`${t.nama_item} · NG ${+t.not_good||0}${t.status_counting==="OFF"?" · OFF":""}`;
+const ctl="min-height:52px;font-size:1rem;box-sizing:border-box";
+// perbarui label tombol Hitungan ON/OFF saat dropdown produk diganti (tanpa render ulang)
+function sync(){
+  const c=cur(),tg=document.querySelector('[data-op="toggle"]');
+  if(!c||!tg)return;
+  tg.textContent=c.status_counting==="OFF"?"Hitungan OFF":"Hitungan ON";
+  tg.classList.toggle("on",c.status_counting!=="OFF");
+}
+
 const A={
   async pick(){
     const m=X.mfs.find(x=>x.id===$("#op_m").value),n=+$("#op_n").value;if(!m)throw Error("Pilih matris");
@@ -141,13 +155,14 @@ const A={
     const v=$("#op_c").value;if(v===""||+v<0)throw Error("Isi angka counter");
     await bank(Math.trunc(+v));send("SET_COUNTER:"+Math.trunc(+v));S.cycle=Math.trunc(+v);
   },
-  async ng(id){
-    const n=Math.trunc(+$(`[data-ng="${id}"]`).value);if(!n)throw Error("Isi jumlah NG (minus untuk koreksi)");
-    const t=X.tr.find(x=>x.id===id);await up("detail_matris_transactional",{not_good:Math.max(0,(+t.not_good||0)+n)},"id",id);
+  async ng(){
+    const t=cur();if(!t)throw Error("Pilih produk");
+    const n=Math.trunc(+$("#op_ng").value);if(!n)throw Error("Isi jumlah NG (minus untuk koreksi)");
+    await up("detail_matris_transactional",{not_good:Math.max(0,(+t.not_good||0)+n)},"id",t.id);
   },
-  async toggle(id){
-    await bank();const t=X.tr.find(x=>x.id===id);
-    await up("detail_matris_transactional",{status_counting:t.status_counting==="OFF"?"ON":"OFF"},"id",id);
+  async toggle(){
+    await bank();const t=cur();if(!t)throw Error("Pilih produk");
+    await up("detail_matris_transactional",{status_counting:t.status_counting==="OFF"?"ON":"OFF"},"id",t.id);
   }
 };
 const b=(a,l,main,id="")=>`<button class="btn ${main?"on":""}" data-op="${a}" data-id="${esc(id)}" style="min-height:52px;font-weight:700">${l}</button>`;
@@ -161,11 +176,18 @@ function draw(){
   else{
     const s=tp(),head=`<p><b>${esc(X.uid)}</b>, matris <b>${esc(X.mf.id_matris)}</b></p>`;
     if(s!=="DONE")h=card("Tool preparation",head+`<div class="tools">${s==="PENDING"?b("tps","Start tool preparation",1):b("tpe","End tool preparation, mulai produksi",1)}${b("change","Ganti matris")}${b("operator","Ganti operator")}${b("finish","Finish hari ini")}</div>`);
-    else h=card(X.paused?'<span style="color:var(--wa)">Produksi di-pause</span>':"Produksi berjalan",head+`<div class="big" id="op_live" style="font-size:3.5rem;margin-bottom:12px"></div>
+    else{
+      const c=cur();
+      const prod=c?`<span style="width:1px;align-self:stretch;background:#ddd;margin:0 8px"></span>
+        <select class="btn" id="op_p" style="${ctl};min-width:260px;max-width:380px">${X.tr.map(t=>`<option value="${esc(t.id)}"${t===c?" selected":""}>${esc(optLbl(t))}</option>`).join("")}</select>
+        <input type="number" id="op_ng" placeholder="Jumlah NG" style="${ctl};width:130px">
+        ${b("ng","Tambah NG")}${b("toggle",c.status_counting==="OFF"?"Hitungan OFF":"Hitungan ON",c.status_counting!=="OFF")}`:"";
+      h=card(X.paused?'<span style="color:var(--wa)">Produksi di-pause</span>':"Produksi berjalan",head+`<div class="big" id="op_live" style="font-size:3.5rem;margin-bottom:12px"></div>
       <div class="tools">${X.paused?b("resume","Resume",1):`<select class="btn" id="op_r"><option value="">Alasan pause</option>${REASON.map(r=>`<option>${r}</option>`).join("")}</select><input id="op_k" placeholder="Keterangan tambahan" style="flex:1;min-width:180px">${b("pause","Pause",1)}`}</div>
-      <div class="tools">${b("change","Ganti matris")}${b("operator","Ganti operator")}${b("finish","Finish hari ini")}<input type="number" min="0" id="op_c" placeholder="Counter benar" style="width:140px">${b("counter","Koreksi counter")}</div>`)
-      +card("Not good dan hitungan per produk",X.tr.map(t=>`<div class="tools"><span style="flex:1;min-width:160px">${esc(t.nama_item)} <span class="mu">NG: ${+t.not_good||0}</span></span><input type="number" data-ng="${esc(t.id)}" placeholder="NG" style="width:90px">${b("ng","Tambah NG",0,t.id)}${b("toggle",t.status_counting==="OFF"?"Hitungan OFF":"Hitungan ON",t.status_counting!=="OFF",t.id)}</div>`).join(""))
+      <div class="tools">${b("change","Ganti matris")}${b("operator","Ganti operator")}${b("finish","Finish hari ini")}
+        <input type="number" min="0" id="op_c" placeholder="Counter benar" style="${ctl};width:170px">${b("counter","Koreksi counter")}${prod}</div>`)
       +card("Target",'<div id="tg_mon"></div><div id="tg_mp" hidden></div><div id="tg_ng" hidden></div>');
+    }
   }
   $("#op_body").innerHTML=h;
 }
@@ -188,6 +210,8 @@ function view(){
     try{await load();await A[el.dataset.op](el.dataset.id);msg("Tersimpan")}catch(err){msg(err.message||String(err),0)}
     busy=false;el.disabled=false;key="";tick();
   };
+  // ganti produk di dropdown: simpan pilihan dan perbarui label tombol Hitungan
+  $("#view").onchange=e=>{if(e.target.id==="op_p"){sel=e.target.value;sync()}};
   tick();timers.push(setInterval(tick,2000));
 }
 MENU.push({id:"op",l:"🧑‍🔧 Operator"});
