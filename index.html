@@ -790,6 +790,81 @@ go("dash");
 </script>
 <script src="operator.js"></script>
 <script src="tambahan.js"></script>
-<script src="jadwal-hari-ini.js"></script>
+<script>
+// ===== HIGHLIGHT JADWAL HARI INI (halaman Penjadwalan) =====
+(()=>{
+  const view=document.getElementById("view");
+  const css=document.createElement("style");
+  css.textContent=`
+  #jhi{border:2px solid var(--ac);background:linear-gradient(180deg,var(--ac-dim),var(--card) 130px);margin-bottom:18px;padding:22px}
+  #jhi .hd{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  #jhi .ttl{font-size:clamp(1.5rem,3vw,2.2rem);font-weight:800}
+  #jhi .gr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px}
+  #jhi .mt{background:var(--card);border:1px solid var(--bd);border-top:7px solid var(--st);border-radius:12px;padding:16px}
+  #jhi .pc{font-size:2rem;font-weight:900;line-height:1.1}
+  #jhi .st{display:inline-block;background:var(--st);color:#111827;border-radius:99px;padding:3px 12px;font-weight:700;font-size:.85rem}
+  #jhi .num{font-size:2.4rem;font-weight:800;margin-top:10px}
+  #jhi .tr{height:14px;background:var(--bd);border-radius:7px;overflow:hidden;margin:6px 0 12px}
+  #jhi .tr div{height:100%;background:var(--st)}
+  #jhi .it{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--bd);font-size:1rem}
+  #jhi .it b{white-space:nowrap}`;
+  document.head.appendChild(css);
+
+  const isi=v=>v!=null&&!["","None","NULL","-"].includes(String(v).trim());
+  const nf=v=>(Math.trunc(+v)||0).toLocaleString("id-ID");
+  const logCard=()=>[...view.querySelectorAll(".card h3")].find(h=>h.textContent.includes("Log Jadwal Produksi"))?.closest(".card");
+
+  // Sembunyikan jadwal hari ini dari tabel log agar tidak tampil dua kali
+  function hideRows(log){
+    let sisa=0,btn=null;
+    log.querySelectorAll("tbody tr").forEach(tr=>{
+      const c=tr.cells[0];
+      if(!sisa&&c&&c.textContent.includes(today())){sisa=c.rowSpan;btn=tr.parentElement&&[tr,...nextRows(tr,c.rowSpan-1)].map(r=>r.querySelector("button[data-e]")).find(Boolean)}
+      if(sisa){tr.style.display="none";sisa--}
+    });
+    return btn;
+  }
+  const nextRows=(tr,n)=>{const a=[];while(n-->0&&(tr=tr.nextElementSibling))a.push(tr);return a};
+
+  let busy=false;
+  async function load(){
+    const el=document.getElementById("jhi");if(!el||busy)return;
+    busy=true;
+    try{
+      const js=await q(sb.from("jadwal_produksi").select("*").eq("tanggal_eksekusi",today()));
+      const ids=js.map(j=>j.id_jadwal);
+      const mf=ids.length?await q(sb.from("matris_factor").select("*").in("id_jadwal",ids)):[];
+      const tr=mf.length?await q(sb.from("detail_matris_transactional").select("*").in("id_matris_factor",mf.map(m=>m.id))):[];
+      const tgl=new Date().toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+      const cards=mf.map(m=>{
+        const target=+m.target_punch||0,act=+m.actual_punch||0,pct=target>0?Math.min(100,act/target*100):0;
+        const [warna,label]=isi(m.finish_time)&&act>=target?["var(--ok)","Tercapai & selesai"]:isi(m.start_time)||act>0?["var(--ye)","Dikerjakan, belum tercapai"]:["var(--er)","Belum dikerjakan"];
+        const items=tr.filter(t=>t.id_matris_factor===m.id).map(t=>`<div class="it"><span>${esc(t.nama_item)}</span><b>${nf(Math.max(0,(+t.Qty_hasil||0)-(+t.not_good||0)))} / ${nf(t.Qty)} pcs</b></div>`).join("");
+        return `<div class="mt" style="--st:${warna}"><div class="hd" style="margin:0"><span class="pc">${esc(m.id_matris)}</span><span class="st">${label}</span></div>
+          <div class="num">${nf(act)} <span class="mu" style="font-size:1.1rem">/ ${nf(target)} plong · ${esc(m.jumlah_layer)} layer</span></div>
+          <div class="tr"><div style="width:${pct}%"></div></div>${items}</div>`;
+      }).join("");
+      el.innerHTML=`<div class="hd"><div><div class="ttl">📌 Jadwal Hari Ini</div><div class="mu" style="font-size:1.1rem">${esc(tgl)}${ids.length?" · "+esc(ids.join(", ")):""}</div></div>
+        ${ids.length?'<button class="btn on" id="jhi_e">✏️ Edit jadwal</button>':""}</div>
+        ${cards?`<div class="gr">${cards}</div>`:`<div style="font-size:1.2rem">${ids.length?"Jadwal hari ini belum punya matris.":"Belum ada jadwal untuk hari ini."}</div>`}`;
+      const e=document.getElementById("jhi_e");
+      if(e)e.onclick=()=>{const log=logCard(),b=log&&hideRows(log);if(b)b.click();else alert("Jadwal hari ini tidak ada di tabel. Reset filter tanggal lalu coba lagi.")};
+    }catch(err){el.innerHTML=`<span style="color:var(--er)">Jadwal hari ini gagal dimuat: ${esc(err.message||err)}</span>`}
+    busy=false;
+  }
+
+  function sync(changes){
+    const log=logCard();if(!log)return;
+    let el=document.getElementById("jhi"),baru=false;
+    if(!el){el=document.createElement("div");el.id="jhi";el.className="card";el.textContent="Memuat jadwal hari ini…";log.before(el);baru=true;busy=false}
+    hideRows(log);
+    // muat data saat kartu dibuat atau tabel log digambar ulang (setelah tambah/edit/hapus)
+    if(baru||changes?.some(c=>log.contains(c.target)))load();
+  }
+  new MutationObserver(sync).observe(view,{childList:true,subtree:true});
+  setInterval(()=>{if(document.getElementById("jhi"))load()},10000);
+  sync();
+})();
+</script>
 </body>
 </html>
